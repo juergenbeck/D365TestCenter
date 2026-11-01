@@ -1251,8 +1251,38 @@ public sealed class TestRunner
         var recordId = ctx.ResolveRecordId(alias);
         var entityName = step.Entity != null ? ResolveEntity(step.Entity) : ctx.ResolveRecordEntityName(alias);
 
-        _service.Delete(entityName, recordId);
-        Log($"      DeleteRecord [{alias}] in '{entityName}': {recordId}");
+        // ADR-2026-11-01-2112: wie im Abschlussaufräumen erst die deklarierten Kinder (asynchron
+        // entstandene Restrict-Kinder würden den Delete sonst blockieren), dann der Datensatz selbst
+        // mit Folgeversuchen bei einem transienten Konflikt.
+        if (ctx.CleanupChildRelations.TryGetValue((entityName, recordId), out var childRelations))
+        {
+            foreach (var rel in childRelations)
+            {
+                var removed = DeleteCleanupChildren(rel, recordId);
+                if (removed > 0)
+                    Log($"      DeleteRecord-Kinder: {removed}x '{rel.Entity}' via '{rel.LookupField}' gelöscht");
+            }
+        }
+
+        var versuche = 0;
+        while (true)
+        {
+            try
+            {
+                _service.Delete(entityName, recordId);
+                break;
+            }
+            catch (Exception ex) when (IsTransientDeleteConflict(ex) && versuche < MaxParentDeleteRetries)
+            {
+                versuche++;
+                Log($"      DeleteRecord vorübergehend blockiert, Folgeversuch {versuche}/{MaxParentDeleteRetries}: " +
+                    $"{entityName} {recordId} -- {ex.Message}");
+                System.Threading.Thread.Sleep(ParentDeleteRetryDelayMs);
+            }
+        }
+
+        Log($"      DeleteRecord [{alias}] in '{entityName}': {recordId}" +
+            (versuche > 0 ? $" (nach {versuche} Folgeversuch(en))" : ""));
     }
 
     /// <summary>

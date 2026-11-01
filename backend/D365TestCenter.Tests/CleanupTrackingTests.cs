@@ -528,6 +528,93 @@ public class CleanupTrackingTests
         "Sql error: Statement conflicted with a constraint. The DELETE statement conflicted with the " +
         "REFERENCE constraint \"contoso_score_accountid_account\". CRM ErrorCode: -2147185375 Sql Number: 547";
 
+    // ADR-2026-11-01-2112: Der explizite DeleteRecord-Schritt räumt deklarierte Kinder und wiederholt
+    // transiente Konflikte wie das Abschlussaufräumen. Vorher löschte er genau einmal, ohne beides; ein
+    // Angebot mit asynchron entstandenen Pipeline-Zeilen ließ den Schritt und damit den Fall scheitern.
+
+    [Fact]
+    public void DeleteRecordStep_DeletesDeclaredChildrenBeforeParent()
+    {
+        var svc = new RestrictCleanupService();
+        var runner = new TestRunner(svc);
+
+        var result = runner.RunAll(new List<TestCase>
+        {
+            new()
+            {
+                Id = "STEPCHILD01",
+                Title = "DeleteRecord räumt die deklarierten Kinder vor dem Parent",
+                Enabled = true,
+                Steps = new List<TestStep>
+                {
+                    new()
+                    {
+                        StepNumber = 1, Action = "CreateRecord", Entity = "contoso_bestellung", Alias = "pos",
+                        CleanupChildren = new List<CleanupChildRelation>
+                        {
+                            new() { Entity = "contoso_umsatzplan", LookupField = "contoso_bestellungid" }
+                        }
+                    },
+                    new() { StepNumber = 2, Action = "DeleteRecord", Alias = "pos" }
+                }
+            }
+        });
+
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.Equal(2, svc.DeletedChildIds.Count);
+        Assert.True(svc.ParentDeleted);
+        var schritt = Assert.Single(result.Results[0].StepResults, s => s.Action == "DeleteRecord");
+        Assert.True(schritt.Success);
+    }
+
+    [Fact]
+    public void DeleteRecordStep_TransientConflict_SucceedsOnFollowUpAttempt()
+    {
+        var svc = new TransientDeleteService { FailuresBeforeSuccess = 1, Message = Sql547 };
+        var runner = new TestRunner(svc);
+
+        var result = runner.RunAll(new List<TestCase> { TransientStepCase("STEPRETRY01") });
+
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.True(svc.Deleted);
+        var schritt = Assert.Single(result.Results[0].StepResults, s => s.Action == "DeleteRecord");
+        Assert.True(schritt.Success);
+    }
+
+    [Fact]
+    public void DeleteRecordStep_NonTransientError_FailsWithoutFollowUp()
+    {
+        // Wächter gegen ein zu weites Muster: ein dauerhafter Fehler darf im Schritt nicht wiederholt
+        // werden. Der Schritt scheitert beim ersten Versuch; der zweite Versuch ist der des
+        // Abschlussaufräumens, das ebenfalls nicht wiederholt.
+        var svc = new TransientDeleteService
+        {
+            FailuresBeforeSuccess = int.MaxValue,
+            Message = "Principal user is missing prvDeletecontoso_bestellung privilege."
+        };
+        var runner = new TestRunner(svc);
+
+        var result = runner.RunAll(new List<TestCase> { TransientStepCase("STEPRETRY02") });
+
+        Assert.Equal(1, result.ErrorCount + result.FailedCount);
+        Assert.Equal(2, svc.DeleteAttempts);
+        Assert.False(svc.Deleted);
+    }
+
+    private static TestCase TransientStepCase(string id) => new()
+    {
+        Id = id,
+        Title = "Expliziter DeleteRecord mit transientem Konflikt",
+        Enabled = true,
+        Steps = new List<TestStep>
+        {
+            new() { StepNumber = 1, Action = "CreateRecord", Entity = "contoso_bestellung", Alias = "pos" },
+            new() { StepNumber = 2, Action = "DeleteRecord", Alias = "pos" }
+        }
+    };
+
     private static TestCase TransientCase(string id) => new()
     {
         Id = id,
