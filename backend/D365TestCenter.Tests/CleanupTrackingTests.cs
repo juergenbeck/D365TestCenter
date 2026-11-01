@@ -639,7 +639,7 @@ public class CleanupTrackingTests
     [Fact]
     public void CleanupDelete_OtherTransactionMessage_IsNotTreatedAsTransient()
     {
-        // Grauzone: das Wort „transaction“ allein ist kein Merkmal; erkannt wird nur der Satzanfang.
+        // Grauzone: das Wort „transaction“ allein ist kein Merkmal; erkannt wird nur der ganze Satz.
         var svc = new TransientDeleteService
         {
             FailuresBeforeSuccess = int.MaxValue,

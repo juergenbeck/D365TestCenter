@@ -2786,7 +2786,8 @@ public sealed class TestRunner
     /// Plattformmeldung „There is no active transaction …“: ein Plugin der Kette hat einen Fehler
     /// geschluckt, typisch beim Löschen eines Kopfes, dessen Positionen gerade gelöscht wurden und dessen
     /// asynchrone Ketten noch laufen (ADR-2026-11-01-2112, auf einer Kunden-DEV-Umgebung sechsmal belegt, jedes Mal Sekunden
-    /// später fehlerfrei löschbar). Erkannt wird der Satzanfang, nicht das Wort „transaction“.
+    /// später fehlerfrei löschbar). Erkannt wird der ganze Satz, an beliebiger Stelle der Meldung, nicht das Wort
+    /// „transaction“ allein.
     /// </summary>
     private static bool IsNoActiveTransaction(Exception ex)
         => ex.Message?.IndexOf("There is no active transaction", StringComparison.OrdinalIgnoreCase) >= 0;
