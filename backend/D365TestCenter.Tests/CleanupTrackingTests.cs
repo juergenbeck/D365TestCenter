@@ -603,6 +603,56 @@ public class CleanupTrackingTests
         Assert.False(svc.Deleted);
     }
 
+    // Nachtrag ADR-2026-11-01-2112: „There is no active transaction“ beim Löschen eines Kopfes, dessen
+    // Positionen der Fall gerade gelöscht hat (asynchrone Ketten am Kopf), heilte auf einer Kunden-DEV-Umgebung in sechs von
+    // sechs Fällen im Abschlussaufräumen wenige Sekunden später.
+    private const string NoActiveTransaction =
+        "There is no active transaction. This error is usually caused by custom plug-ins that ignore errors " +
+        "from service calls and continue processing.";
+
+    [Fact]
+    public void DeleteRecordStep_NoActiveTransaction_SucceedsOnFollowUpAttempt()
+    {
+        var svc = new TransientDeleteService { FailuresBeforeSuccess = 1, Message = NoActiveTransaction };
+        var runner = new TestRunner(svc);
+
+        var result = runner.RunAll(new List<TestCase> { TransientStepCase("STEPTRX01") });
+
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.True(svc.Deleted);
+    }
+
+    [Fact]
+    public void CleanupDelete_NoActiveTransaction_SucceedsOnFollowUpAttempt()
+    {
+        var svc = new TransientDeleteService { FailuresBeforeSuccess = 1, Message = NoActiveTransaction };
+        var runner = new TestRunner(svc);
+
+        var result = runner.RunAll(new List<TestCase> { TransientCase("TRX01") });
+
+        Assert.Equal(0, result.CleanupFailedCount);
+        Assert.True(svc.Deleted);
+        Assert.Equal(2, svc.DeleteAttempts);
+    }
+
+    [Fact]
+    public void CleanupDelete_OtherTransactionMessage_IsNotTreatedAsTransient()
+    {
+        // Grauzone: das Wort „transaction“ allein ist kein Merkmal; erkannt wird nur der Satzanfang.
+        var svc = new TransientDeleteService
+        {
+            FailuresBeforeSuccess = int.MaxValue,
+            Message = "The transaction log for database 'org' is full due to 'LOG_BACKUP'."
+        };
+        var runner = new TestRunner(svc);
+
+        var result = runner.RunAll(new List<TestCase> { TransientCase("TRX02") });
+
+        Assert.Equal(1, result.CleanupFailedCount);
+        Assert.Equal(1, svc.DeleteAttempts);
+    }
+
     private static TestCase TransientStepCase(string id) => new()
     {
         Id = id,

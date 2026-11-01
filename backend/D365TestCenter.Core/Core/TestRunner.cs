@@ -1277,7 +1277,7 @@ public sealed class TestRunner
                 versuche++;
                 Log($"      DeleteRecord vorübergehend blockiert, Folgeversuch {versuche}/{MaxParentDeleteRetries}: " +
                     $"{entityName} {recordId} -- {ex.Message}");
-                System.Threading.Thread.Sleep(ParentDeleteRetryDelayMs);
+                System.Threading.Thread.Sleep(ParentDeleteRetryDelayMs * versuche);
             }
         }
 
@@ -2622,7 +2622,7 @@ public sealed class TestRunner
                     versuche++;
                     Log($"    Löschen vorübergehend blockiert, Folgeversuch {versuche}/{MaxParentDeleteRetries}: " +
                         $"{item.EntityName} {item.Id} -- {ex.Message}");
-                    System.Threading.Thread.Sleep(ParentDeleteRetryDelayMs);
+                    System.Threading.Thread.Sleep(ParentDeleteRetryDelayMs * versuche);
                 }
                 catch (Exception ex)
                 {
@@ -2755,16 +2755,23 @@ public sealed class TestRunner
     /// </summary>
     private const int MaxParentDeleteRetries = 3;
 
-    /// <summary>Abstand zwischen zwei Folgeversuchen des Parent-Deletes, in Millisekunden.</summary>
+    /// <summary>
+    /// Grundabstand der Folgeversuche in Millisekunden; der n-te Folgeversuch wartet n-mal so lange
+    /// (eine, zwei, drei Sekunden). Ansteigend seit ADR-2026-11-01-2112: asynchrone Ketten am Kopf, die
+    /// das Löschen seiner Positionen anstößt, brauchen länger als eine Sekunde.
+    /// </summary>
     private const int ParentDeleteRetryDelayMs = 1000;
 
     /// <summary>
     /// Ist der Delete-Fehlschlag erkennbar vorübergehend? Nur dann bekommt er Folgeversuche
-    /// (ADR-2026-09-20-1547). Genau zwei Fehlerbilder zählen dazu:
+    /// (ADR-2026-09-20-1547). Genau drei Fehlerbilder zählen dazu:
     ///
     /// 1. Der Dataverse-Konflikt "concurrent Delete request" (zwei Prozesse löschen zugleich).
     /// 2. Ein Fremdschlüssel-Konflikt mit "Sql Number: 547" — ein async Fremd-Plugin hat im Rennen
     ///    einen abhängigen Record angelegt. Beim nächsten Versuch besteht das Rennen nicht mehr.
+    ///
+    /// 3. Seit ADR-2026-11-01-2112 die Plattformmeldung „There is no active transaction“
+    ///    (<see cref="IsNoActiveTransaction"/>).
     ///
     /// Alles andere bleibt ein sofortiger Fehlschlag. Die Erkennung ist bewusst eng: ein zu weites
     /// Muster würde einen echten, dauerhaften Delete-Fehler dreimal wiederholen und ihn dabei
@@ -2772,7 +2779,17 @@ public sealed class TestRunner
     /// </summary>
     private static bool IsTransientDeleteConflict(Exception ex)
         => IsConcurrentDeleteConflict(ex)
-           || (ex.Message?.IndexOf("Sql Number: 547", StringComparison.OrdinalIgnoreCase) >= 0);
+           || (ex.Message?.IndexOf("Sql Number: 547", StringComparison.OrdinalIgnoreCase) >= 0)
+           || IsNoActiveTransaction(ex);
+
+    /// <summary>
+    /// Plattformmeldung „There is no active transaction …“: ein Plugin der Kette hat einen Fehler
+    /// geschluckt, typisch beim Löschen eines Kopfes, dessen Positionen gerade gelöscht wurden und dessen
+    /// asynchrone Ketten noch laufen (ADR-2026-11-01-2112, auf einer Kunden-DEV-Umgebung sechsmal belegt, jedes Mal Sekunden
+    /// später fehlerfrei löschbar). Erkannt wird der Satzanfang, nicht das Wort „transaction“.
+    /// </summary>
+    private static bool IsNoActiveTransaction(Exception ex)
+        => ex.Message?.IndexOf("There is no active transaction", StringComparison.OrdinalIgnoreCase) >= 0;
 
     /// <summary>
     /// Erkennt den Dataverse-Konflikt "More than one concurrent Delete requests
