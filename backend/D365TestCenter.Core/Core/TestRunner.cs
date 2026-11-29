@@ -2560,6 +2560,10 @@ public sealed class TestRunner
 
         int deleted = 0, failed = 0, geheilt = 0;
         var firstError = "";
+        // Hat das Wartebudget irgendwo einen Folgeversuch verhindert? Die gespeicherte Meldung muss das
+        // auch dann sagen, wenn der erste Fehler ein anderer war (im Worker-Modell ist sie der einzige
+        // abholbare Ort, FB-55; Codex-Zweitprüfung 29.11.2026).
+        var budgetVerhinderteVersuch = false;
         // ADR-2026-11-29-0557: alle freiwilligen Wartezeiten dieses Aufräumens (Folgeversuche
         // an getrackten Datensätzen, Folgerunden an deklarierten Kindern) teilen ein Budget.
         var wartebudget = new WaitBudget(MaxCleanupWaitMs);
@@ -2574,14 +2578,16 @@ public sealed class TestRunner
             {
                 foreach (var rel in childRelations)
                 {
+                    // Der Zähler läuft neben dem Rückgabewert mit, damit schon gelöschte Kinder auch dann
+                    // in die Summe kommen, wenn die Beziehung danach mit einem Fehler abbricht.
+                    var kinder = new ChildDeleteCount();
                     try
                     {
-                        var removed = DeleteCleanupChildren(rel, item.Id, wartebudget);
+                        var removed = DeleteCleanupChildren(rel, item.Id, wartebudget, kinder);
                         // Kind-Deletes zählen in der Summenzeile MIT (Symmetrie zu
                         // 'failed', das Kind-Fehler mitzählt): "Cleanup: N gelöscht"
                         // muss die volle Räumleistung ausweisen, sonst untertreibt
                         // die Steps-Tab-Zeile gegenüber dem Detail-Log darunter.
-                        deleted += removed;
                         if (removed > 0)
                             Log($"    Cleanup-Kinder: {removed}x '{rel.Entity}' via '{rel.LookupField}' " +
                                 $"von {item.EntityName} {item.Id} gelöscht");
@@ -2589,10 +2595,16 @@ public sealed class TestRunner
                     catch (Exception ex)
                     {
                         failed++;
+                        if (ex is CleanupWaitBudgetExhaustedException) budgetVerhinderteVersuch = true;
                         if (string.IsNullOrEmpty(firstError))
                             firstError = $"Kinder '{rel.Entity}' von {item.EntityName} {item.Id}: {ex.Message}";
                         Log($"    Kind-Löschung fehlgeschlagen: '{rel.Entity}' via '{rel.LookupField}' " +
-                            $"von {item.EntityName} {item.Id} -- {ex.Message}");
+                            $"von {item.EntityName} {item.Id} -- {ex.Message}" +
+                            (kinder.Removed > 0 ? $" (vorher {kinder.Removed} Kind(er) gelöscht)" : ""));
+                    }
+                    finally
+                    {
+                        deleted += kinder.Removed;
                     }
                 }
             }
@@ -2643,6 +2655,7 @@ public sealed class TestRunner
                     var budgetHinweis = IsTransientDeleteConflict(ex) && versuche < MaxParentDeleteRetries
                         ? $" ({CleanupWaitBudgetExhausted})" : "";
                     failed++;
+                    if (budgetHinweis.Length > 0) budgetVerhinderteVersuch = true;
                     if (string.IsNullOrEmpty(firstError)) firstError = $"{item.EntityName} {item.Id}: {ex.Message}{budgetHinweis}";
                     Log($"    Löschen fehlgeschlagen: {item.EntityName} {item.Id} -- {ex.Message}{budgetHinweis}");
                     break;
@@ -2662,6 +2675,8 @@ public sealed class TestRunner
         // leer (FB-55), dort wäre die Log-Zeile oben nicht abholbar. Über die Message landet er
         // im jbe_assertionresults-Blob, der Einzige, der dort je Testfall wirklich geschrieben
         // wird. Der Outcome bleibt unberührt, es ist eine Sichtbarkeits- und keine Urteilsfrage.
+        if (budgetVerhinderteVersuch && !firstError.Contains(CleanupWaitBudgetExhausted))
+            firstError += $" (danach {CleanupWaitBudgetExhausted}, weitere Folgeversuche ausgelassen)";
         cleanupResult.Message = (failed > 0) ? firstError
             : (envFailed > 0) ? firstEnvError
             : (geheilt > 0) ? $"{geheilt} Record(s) erst nach Folgeversuch gelöscht (transienter Konflikt)."
@@ -2699,7 +2714,8 @@ public sealed class TestRunner
     /// Kind-Delete-Fehler wirft (verhindert zugleich eine Endlosschleife über
     /// unlöschbare Kinder). Liefert die Anzahl selbst gelöschter Kinder.
     /// </summary>
-    private int DeleteCleanupChildren(CleanupChildRelation rel, Guid parentId, WaitBudget? wartebudget = null)
+    private int DeleteCleanupChildren(CleanupChildRelation rel, Guid parentId, WaitBudget? wartebudget = null,
+        ChildDeleteCount? counter = null)
     {
         if (string.IsNullOrWhiteSpace(rel.Entity) || string.IsNullOrWhiteSpace(rel.LookupField))
             throw new InvalidOperationException(
@@ -2733,6 +2749,7 @@ public sealed class TestRunner
                 {
                     _service.Delete(childEntity, child.Id);
                     removed++;
+                    if (counter != null) counter.Removed++;
                 }
                 catch (FaultException<OrganizationServiceFault> ex)
                     when (ex.Detail?.ErrorCode == ObjectDoesNotExistErrorCode)
@@ -2755,7 +2772,7 @@ public sealed class TestRunner
                         $"cleanupChildren: Konkurrierende Deletes auf '{childEntity}' via " +
                         $"'{rel.LookupField}' klingen nach {conflictRounds - 1} Warte-Runden nicht ab.");
                 if (wartebudget != null && !wartebudget.TryTake(1000))
-                    throw new InvalidOperationException(
+                    throw new CleanupWaitBudgetExhaustedException(
                         $"cleanupChildren: Konkurrierende Deletes auf '{childEntity}' via " +
                         $"'{rel.LookupField}' nach {conflictRounds - 1} Warte-Runden nicht abgeklungen, " +
                         $"{CleanupWaitBudgetExhausted}.");
@@ -2793,6 +2810,18 @@ public sealed class TestRunner
     private const int MaxCleanupWaitMs = 15_000;
 
     private const string CleanupWaitBudgetExhausted = "Wartebudget des Aufräumens von 15 s erschöpft";
+
+    /// <summary>Kind-Beziehung bricht ab, weil das Wartebudget keine Folgerunde mehr zulässt.</summary>
+    private sealed class CleanupWaitBudgetExhaustedException : InvalidOperationException
+    {
+        public CleanupWaitBudgetExhaustedException(string message) : base(message) { }
+    }
+
+    /// <summary>Selbst gelöschte Kinder einer Beziehung, auch wenn sie danach abbricht.</summary>
+    private sealed class ChildDeleteCount
+    {
+        public int Removed;
+    }
 
     /// <summary>Restbudget an Wartezeit; eine Wartezeit wird nur ganz oder gar nicht genommen.</summary>
     private sealed class WaitBudget

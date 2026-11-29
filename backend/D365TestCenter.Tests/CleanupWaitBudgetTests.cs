@@ -39,6 +39,15 @@ public class CleanupWaitBudgetTests
         var cleanup = Assert.Single(result.Results[0].StepResults, s => s.Action == "Cleanup");
         Assert.Contains("Wartebudget des Aufräumens von 15 s erschöpft", result.FullLog);
         Assert.Equal("Cleanup: 0 gelöscht, 10 fehlgeschlagen", cleanup.Description);
+        // The first error came after three regular retries; the stored message must still say that the
+        // budget cut later retries short (worker model: the message is the only retrievable place).
+        Assert.Contains("Wartebudget des Aufräumens von 15 s erschöpft", cleanup.Message);
+        // The hint belongs exactly to the records whose retries the budget cut short: records 1 and 2
+        // ran their full 1-2-3 chain (no hint), records 3 to 10 were cut short (hint).
+        var failures = result.FullLog.Split('\n').Where(l => l.Contains("Löschen fehlgeschlagen")).ToList();
+        Assert.Equal(10, failures.Count);
+        Assert.All(failures.Take(2), l => Assert.DoesNotContain("Wartebudget", l));
+        Assert.All(failures.Skip(2), l => Assert.Contains("Wartebudget des Aufräumens von 15 s erschöpft", l));
     }
 
     [Fact]
@@ -78,6 +87,34 @@ public class CleanupWaitBudgetTests
         Assert.True(waits.Sum() <= 15000, $"Wartezeit {waits.Sum()} ms überschreitet das Budget");
         Assert.Contains(result.FullLog.Split('\n'), l => l.Contains("Kind-Löschung fehlgeschlagen") && l.Contains("Wartebudget des Aufräumens von 15 s erschöpft"));
         Assert.True(result.CleanupFailedCount >= 2);
+        // The exact wait sequence proves the child rounds really sleep (not only book the budget):
+        // parent 1: ten child rounds, then its own retries 1 s and 2 s; parent 2: two child rounds.
+        Assert.Equal(Enumerable.Repeat(1000, 10).Concat(new[] { 1000, 2000, 1000, 1000 }), waits);
+    }
+
+    [Fact]
+    public void CleanupWaitBudget_ChildrenDeletedBeforeAnAbort_StillCountAsDeleted()
+    {
+        // Each parent has one deletable child and one that is being deleted concurrently forever. Parent 1's
+        // relation aborts after ten rounds, parent 2's because the budget is gone. Both deletable children
+        // were removed before the abort and must appear in the sum.
+        var svc = new BudgetService();
+        var waits = new List<int>();
+        var runner = new TestRunner(svc) { Sleep = waits.Add };
+
+        var steps = Enumerable.Range(1, 2).Select(i => new TestStep
+        {
+            StepNumber = i, Action = "CreateRecord", Entity = "contoso_dauerhaft", Alias = "p" + i,
+            CleanupChildren = new List<CleanupChildRelation>
+            {
+                new() { Entity = "contoso_teilkind", LookupField = "contoso_parentid" }
+            }
+        }).ToList();
+        var result = runner.RunAll(new List<TestCase> { new() { Id = "BUDGET05", Title = "Teilerfolg vor Abbruch", Enabled = true, Steps = steps } });
+
+        var cleanup = Assert.Single(result.Results[0].StepResults, s => s.Action == "Cleanup");
+        Assert.Equal("Cleanup: 2 gelöscht, 4 fehlgeschlagen", cleanup.Description);
+        Assert.Contains(result.FullLog.Split('\n'), l => l.Contains("Kind-Löschung fehlgeschlagen") && l.Contains("vorher 1 Kind(er) gelöscht"));
     }
 
     [Fact]
@@ -128,6 +165,9 @@ public class CleanupWaitBudgetTests
     private sealed class BudgetService : IOrganizationService
     {
         private readonly Dictionary<Guid, string> _entities = new();
+        // contoso_teilkind: per parent one deletable child and one "being deleted concurrently" forever.
+        private readonly Dictionary<Guid, List<Guid>> _teilkinder = new();
+        private readonly HashSet<Guid> _blockiert = new();
         public readonly Dictionary<Guid, int> Attempts = new();
 
         public IEnumerable<Guid> Ids(string entity) => _entities.Where(e => e.Value == entity).Select(e => e.Key);
@@ -142,6 +182,14 @@ public class CleanupWaitBudgetTests
 
         public void Delete(string entityName, Guid id)
         {
+            if (entityName == "contoso_teilkind")
+            {
+                if (_blockiert.Contains(id))
+                    throw new InvalidOperationException(
+                        $"More than one concurrent Delete requests detected for an Entity {id} and ObjectTypeCode 11554.");
+                foreach (var liste in _teilkinder.Values) liste.Remove(id);
+                return;
+            }
             if (entityName == "contoso_kind")
                 throw new InvalidOperationException(
                     $"More than one concurrent Delete requests detected for an Entity {id} and ObjectTypeCode 11553.");
@@ -161,6 +209,17 @@ public class CleanupWaitBudgetTests
             var result = new EntityCollection();
             if (query is QueryExpression q && q.EntityName == "contoso_kind")
                 result.Entities.Add(new Entity("contoso_kind", Guid.NewGuid()));
+            if (query is QueryExpression t && t.EntityName == "contoso_teilkind")
+            {
+                var parent = (Guid)t.Criteria.Conditions[0].Values[0];
+                if (!_teilkinder.TryGetValue(parent, out var liste))
+                {
+                    var blockiert = Guid.NewGuid();
+                    _blockiert.Add(blockiert);
+                    liste = _teilkinder[parent] = new List<Guid> { Guid.NewGuid(), blockiert };
+                }
+                foreach (var id in liste) result.Entities.Add(new Entity("contoso_teilkind", id));
+            }
             return result;
         }
 
