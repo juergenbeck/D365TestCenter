@@ -1,0 +1,173 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using D365TestCenter.Core;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Xunit;
+
+namespace D365TestCenter.Tests;
+
+/// <summary>
+/// Pins the overall wait budget of the final cleanup (ADR-2026-11-29-0557): all voluntary
+/// waits of one test case's cleanup (follow-up attempts on tracked records and follow-up rounds on
+/// declared children) share one budget of 15 s. The explicit DeleteRecord step is outside the budget.
+/// The sleep function is replaced by a recorder, so the budget is checked to the millisecond without
+/// real waiting.
+/// </summary>
+public class CleanupWaitBudgetTests
+{
+    private const string Sql547 =
+        "Sql error: Statement conflicted with a constraint. The DELETE statement conflicted with the REFERENCE constraint. " +
+        "The statement has been terminated. CRM ErrorCode: -2147185375 Sql ErrorCode: -2146232060 Sql Number: 547";
+
+    [Fact]
+    public void CleanupWaitBudget_ManyRecordsWithPersistentTransientConflict_TotalWaitStaysWithinBudget()
+    {
+        // Ten records, each delete fails with a transient-looking conflict forever. Without a budget
+        // the cleanup would wait 1+2+3 s per record, 60 s in total.
+        var svc = new BudgetService();
+        var waits = new List<int>();
+        var runner = new TestRunner(svc) { Sleep = waits.Add };
+
+        var result = runner.RunAll(new List<TestCase> { ManyRecordsCase("BUDGET01", 10, "contoso_dauerhaft") });
+
+        Assert.True(waits.Sum() <= 15000, $"Wartezeit {waits.Sum()} ms überschreitet das Budget");
+        Assert.Equal(15000, waits.Sum());   // 1+2+3, 1+2+3, 1+2: the budget is used up exactly
+        Assert.Equal(10, svc.Ids("contoso_dauerhaft").Count(id => svc.Attempts[id] >= 1)); // every record got its first attempt
+        Assert.Equal(10, result.CleanupFailedCount);
+        var cleanup = Assert.Single(result.Results[0].StepResults, s => s.Action == "Cleanup");
+        Assert.Contains("Wartebudget des Aufräumens von 15 s erschöpft", result.FullLog);
+        Assert.Equal("Cleanup: 0 gelöscht, 10 fehlgeschlagen", cleanup.Description);
+    }
+
+    [Fact]
+    public void CleanupWaitBudget_SingleHealedRace_BehavesAsBefore()
+    {
+        var svc = new BudgetService();
+        var waits = new List<int>();
+        var runner = new TestRunner(svc) { Sleep = waits.Add };
+
+        var result = runner.RunAll(new List<TestCase> { ManyRecordsCase("BUDGET02", 1, "contoso_einmal") });
+
+        Assert.Equal(new[] { 1000 }, waits);
+        Assert.Equal(0, result.CleanupFailedCount);
+        var cleanup = Assert.Single(result.Results[0].StepResults, s => s.Action == "Cleanup");
+        Assert.Contains("nach Folgeversuch geheilt", cleanup.Description);
+    }
+
+    [Fact]
+    public void CleanupWaitBudget_ChildRoundsCountAgainstTheSameBudget()
+    {
+        // Two parents with a declared child relation whose child is being deleted concurrently forever,
+        // and whose own delete fails transiently forever. Without the budget: 2 * (10 child rounds + 6) = 32 s.
+        var svc = new BudgetService();
+        var waits = new List<int>();
+        var runner = new TestRunner(svc) { Sleep = waits.Add };
+
+        var steps = Enumerable.Range(1, 2).Select(i => new TestStep
+        {
+            StepNumber = i, Action = "CreateRecord", Entity = "contoso_dauerhaft", Alias = "p" + i,
+            CleanupChildren = new List<CleanupChildRelation>
+            {
+                new() { Entity = "contoso_kind", LookupField = "contoso_parentid" }
+            }
+        }).ToList();
+        var result = runner.RunAll(new List<TestCase> { new() { Id = "BUDGET03", Title = "Kinder im Budget", Enabled = true, Steps = steps } });
+
+        Assert.True(waits.Sum() <= 15000, $"Wartezeit {waits.Sum()} ms überschreitet das Budget");
+        Assert.Contains(result.FullLog.Split('\n'), l => l.Contains("Kind-Löschung fehlgeschlagen") && l.Contains("Wartebudget des Aufräumens von 15 s erschöpft"));
+        Assert.True(result.CleanupFailedCount >= 2);
+    }
+
+    [Fact]
+    public void CleanupWaitBudget_IsPerTestCase_AndDoesNotTouchTheDeleteRecordStep()
+    {
+        // Test case 1 exhausts its cleanup budget. Test case 2 deletes a record explicitly whose delete
+        // fails three times transiently: the DeleteRecord step still gets its full 1-2-3 chain, and its
+        // own cleanup starts with a fresh budget.
+        var svc = new BudgetService();
+        var waits = new List<int>();
+        var runner = new TestRunner(svc) { Sleep = waits.Add };
+
+        var tc2 = new TestCase
+        {
+            Id = "BUDGET04B", Title = "DeleteRecord nach erschöpftem Budget", Enabled = true,
+            Steps = new List<TestStep>
+            {
+                new() { StepNumber = 1, Action = "CreateRecord", Entity = "contoso_dreimal", Alias = "pos" },
+                new() { StepNumber = 2, Action = "DeleteRecord", Alias = "pos" },
+                new() { StepNumber = 3, Action = "CreateRecord", Entity = "contoso_einmal", Alias = "rest" }
+            }
+        };
+        var result = runner.RunAll(new List<TestCase> { ManyRecordsCase("BUDGET04A", 10, "contoso_dauerhaft"), tc2 });
+
+        Assert.Equal(15000, waits.Take(waits.Count - 4).Sum());           // case 1: exactly the budget
+        Assert.Equal(new[] { 1000, 2000, 3000 }, waits.Skip(waits.Count - 4).Take(3)); // DeleteRecord: full chain
+        Assert.Equal(1000, waits.Last());                                  // case 2 cleanup: fresh budget, heals
+        var step = Assert.Single(result.Results[1].StepResults, s => s.Action == "DeleteRecord");
+        Assert.True(step.Success);
+        Assert.Equal(0, result.Results[1].CleanupFailedCount);
+    }
+
+    private static TestCase ManyRecordsCase(string id, int count, string entity) => new()
+    {
+        Id = id,
+        Title = "Viele Datensätze mit transientem Konflikt",
+        Enabled = true,
+        Steps = Enumerable.Range(1, count)
+            .Select(i => new TestStep { StepNumber = i, Action = "CreateRecord", Entity = entity, Alias = "r" + i })
+            .ToList()
+    };
+
+    /// <summary>
+    /// Fake whose delete behaviour depends on the entity: contoso_dauerhaft fails transiently forever,
+    /// contoso_einmal fails once, contoso_dreimal three times. contoso_kind always has one living child
+    /// per parent that is "being deleted concurrently" forever.
+    /// </summary>
+    private sealed class BudgetService : IOrganizationService
+    {
+        private readonly Dictionary<Guid, string> _entities = new();
+        public readonly Dictionary<Guid, int> Attempts = new();
+
+        public IEnumerable<Guid> Ids(string entity) => _entities.Where(e => e.Value == entity).Select(e => e.Key);
+
+        public Guid Create(Entity entity)
+        {
+            var id = Guid.NewGuid();
+            _entities[id] = entity.LogicalName;
+            Attempts[id] = 0;
+            return id;
+        }
+
+        public void Delete(string entityName, Guid id)
+        {
+            if (entityName == "contoso_kind")
+                throw new InvalidOperationException(
+                    $"More than one concurrent Delete requests detected for an Entity {id} and ObjectTypeCode 11553.");
+            Attempts[id] = Attempts.TryGetValue(id, out var n) ? n + 1 : 1;
+            var failures = entityName switch
+            {
+                "contoso_dauerhaft" => int.MaxValue,
+                "contoso_einmal" => 1,
+                "contoso_dreimal" => 3,
+                _ => 0
+            };
+            if (Attempts[id] <= failures) throw new InvalidOperationException(Sql547);
+        }
+
+        public EntityCollection RetrieveMultiple(QueryBase query)
+        {
+            var result = new EntityCollection();
+            if (query is QueryExpression q && q.EntityName == "contoso_kind")
+                result.Entities.Add(new Entity("contoso_kind", Guid.NewGuid()));
+            return result;
+        }
+
+        public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet) => new Entity(entityName, id);
+        public void Update(Entity entity) { }
+        public OrganizationResponse Execute(OrganizationRequest request) => new OrganizationResponse();
+        public void Associate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) { }
+        public void Disassociate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) { }
+    }
+}

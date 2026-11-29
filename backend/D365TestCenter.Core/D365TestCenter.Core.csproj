@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="D365TestCenter.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="TestCases\**\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

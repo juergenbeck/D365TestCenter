@@ -59,6 +59,13 @@ public sealed class TestRunner
     public bool AllowAsyncOperationPolling { get; set; }
 
     /// <summary>
+    /// Wartefunktion für die Folgeversuche und Folgerunden beim Löschen (Millisekunden). Standard ist
+    /// <see cref="System.Threading.Thread.Sleep(int)"/>; Tests ersetzen sie, um Wartezeiten ohne echtes
+    /// Warten auf die Millisekunde zu prüfen (ADR-2026-11-29-0557).
+    /// </summary>
+    internal Action<int> Sleep { get; set; } = ms => System.Threading.Thread.Sleep(ms);
+
+    /// <summary>
     /// Wird nach jedem Testfall aufgerufen (index, total, result).
     /// Ermöglicht Fortschritts-Updates im TestRun-Record.
     /// </summary>
@@ -1277,7 +1284,7 @@ public sealed class TestRunner
                 versuche++;
                 Log($"      DeleteRecord vorübergehend blockiert, Folgeversuch {versuche}/{MaxParentDeleteRetries}: " +
                     $"{entityName} {recordId} -- {ex.Message}");
-                System.Threading.Thread.Sleep(ParentDeleteRetryDelayMs * versuche);
+                Sleep(ParentDeleteRetryDelayMs * versuche);
             }
         }
 
@@ -2553,6 +2560,9 @@ public sealed class TestRunner
 
         int deleted = 0, failed = 0, geheilt = 0;
         var firstError = "";
+        // ADR-2026-11-29-0557: alle freiwilligen Wartezeiten dieses Aufräumens (Folgeversuche
+        // an getrackten Datensätzen, Folgerunden an deklarierten Kindern) teilen ein Budget.
+        var wartebudget = new WaitBudget(MaxCleanupWaitMs);
 
         foreach (var item in toDelete)
         {
@@ -2566,7 +2576,7 @@ public sealed class TestRunner
                 {
                     try
                     {
-                        var removed = DeleteCleanupChildren(rel, item.Id);
+                        var removed = DeleteCleanupChildren(rel, item.Id, wartebudget);
                         // Kind-Deletes zählen in der Summenzeile MIT (Symmetrie zu
                         // 'failed', das Kind-Fehler mitzählt): "Cleanup: N gelöscht"
                         // muss die volle Räumleistung ausweisen, sonst untertreibt
@@ -2617,18 +2627,24 @@ public sealed class TestRunner
                     Log($"    Bereits gelöscht (kaskadiert): {item.EntityName} {item.Id}");
                     break;
                 }
-                catch (Exception ex) when (IsTransientDeleteConflict(ex) && versuche < MaxParentDeleteRetries)
+                catch (Exception ex) when (IsTransientDeleteConflict(ex) && versuche < MaxParentDeleteRetries
+                                           && wartebudget.TryTake(ParentDeleteRetryDelayMs * (versuche + 1)))
                 {
                     versuche++;
                     Log($"    Löschen vorübergehend blockiert, Folgeversuch {versuche}/{MaxParentDeleteRetries}: " +
                         $"{item.EntityName} {item.Id} -- {ex.Message}");
-                    System.Threading.Thread.Sleep(ParentDeleteRetryDelayMs * versuche);
+                    Sleep(ParentDeleteRetryDelayMs * versuche);
                 }
                 catch (Exception ex)
                 {
+                    // Ein transienter Fehler mit noch offenen Folgeversuchen landet nur hier, wenn das
+                    // Wartebudget nicht mehr reicht; das sagt die Meldung, damit der Fall nicht wie ein
+                    // nicht transienter Fehler aussieht.
+                    var budgetHinweis = IsTransientDeleteConflict(ex) && versuche < MaxParentDeleteRetries
+                        ? $" ({CleanupWaitBudgetExhausted})" : "";
                     failed++;
-                    if (string.IsNullOrEmpty(firstError)) firstError = $"{item.EntityName} {item.Id}: {ex.Message}";
-                    Log($"    Löschen fehlgeschlagen: {item.EntityName} {item.Id} -- {ex.Message}");
+                    if (string.IsNullOrEmpty(firstError)) firstError = $"{item.EntityName} {item.Id}: {ex.Message}{budgetHinweis}";
+                    Log($"    Löschen fehlgeschlagen: {item.EntityName} {item.Id} -- {ex.Message}{budgetHinweis}");
                     break;
                 }
             }
@@ -2683,7 +2699,7 @@ public sealed class TestRunner
     /// Kind-Delete-Fehler wirft (verhindert zugleich eine Endlosschleife über
     /// unlöschbare Kinder). Liefert die Anzahl selbst gelöschter Kinder.
     /// </summary>
-    private int DeleteCleanupChildren(CleanupChildRelation rel, Guid parentId)
+    private int DeleteCleanupChildren(CleanupChildRelation rel, Guid parentId, WaitBudget? wartebudget = null)
     {
         if (string.IsNullOrWhiteSpace(rel.Entity) || string.IsNullOrWhiteSpace(rel.LookupField))
             throw new InvalidOperationException(
@@ -2738,7 +2754,12 @@ public sealed class TestRunner
                     throw new InvalidOperationException(
                         $"cleanupChildren: Konkurrierende Deletes auf '{childEntity}' via " +
                         $"'{rel.LookupField}' klingen nach {conflictRounds - 1} Warte-Runden nicht ab.");
-                System.Threading.Thread.Sleep(1000);
+                if (wartebudget != null && !wartebudget.TryTake(1000))
+                    throw new InvalidOperationException(
+                        $"cleanupChildren: Konkurrierende Deletes auf '{childEntity}' via " +
+                        $"'{rel.LookupField}' nach {conflictRounds - 1} Warte-Runden nicht abgeklungen, " +
+                        $"{CleanupWaitBudgetExhausted}.");
+                Sleep(1000);
             }
             else if (!page.MoreRecords)
             {
@@ -2761,6 +2782,30 @@ public sealed class TestRunner
     /// das Löschen seiner Positionen anstößt, brauchen länger als eine Sekunde.
     /// </summary>
     private const int ParentDeleteRetryDelayMs = 1000;
+
+    /// <summary>
+    /// Gesamtobergrenze der freiwilligen Wartezeit je Abschlussaufräumen eines Testfalls
+    /// (ADR-2026-11-29-0557). Ohne sie wächst die Wartezeit bei einem systematisch transient
+    /// aussehenden Fehler linear mit der Zahl der Datensätze (bis 6 s je Datensatz, bis 10 s je
+    /// Kind-Beziehung) und sprengt im Plugin-Pfad das Zeitfenster der Ausführung. Gemessen heilten alle
+    /// belegten Rennen nach 1 s. Der explizite DeleteRecord-Schritt liegt bewusst außerhalb.
+    /// </summary>
+    private const int MaxCleanupWaitMs = 15_000;
+
+    private const string CleanupWaitBudgetExhausted = "Wartebudget des Aufräumens von 15 s erschöpft";
+
+    /// <summary>Restbudget an Wartezeit; eine Wartezeit wird nur ganz oder gar nicht genommen.</summary>
+    private sealed class WaitBudget
+    {
+        private int _remainingMs;
+        public WaitBudget(int totalMs) { _remainingMs = totalMs; }
+        public bool TryTake(int ms)
+        {
+            if (ms > _remainingMs) return false;
+            _remainingMs -= ms;
+            return true;
+        }
+    }
 
     /// <summary>
     /// Ist der Delete-Fehlschlag erkennbar vorübergehend? Nur dann bekommt er Folgeversuche
