@@ -55,6 +55,45 @@ public class CleanupWaitBudgetTests
     }
 
     [Fact]
+    public void CleanupWaitBudget_FailureWithinBudget_StoredMessageCarriesNoBudgetHint()
+    {
+        // One record with a persistent transient conflict: its full 1-2-3 chain (6 s) stays within the
+        // budget. It fails, but the budget prevented nothing, so the stored message must not claim it did.
+        var svc = new BudgetService();
+        var waits = new List<int>();
+        var runner = new TestRunner(svc) { Sleep = waits.Add };
+
+        var result = runner.RunAll(new List<TestCase> { ManyRecordsCase("BUDGET07", 1, "contoso_dauerhaft") });
+
+        Assert.Equal(new[] { 1000, 2000, 3000 }, waits);
+        var cleanup = Assert.Single(result.Results[0].StepResults, s => s.Action == "Cleanup");
+        Assert.Equal("Cleanup: 0 gelöscht, 1 fehlgeschlagen", cleanup.Description);
+        Assert.Contains("Sql Number: 547", cleanup.Message);
+        Assert.DoesNotContain("Wartebudget", cleanup.Message);
+    }
+
+    [Fact]
+    public void CleanupWaitBudget_FirstErrorAlreadyCarriesTheHint_HintAppearsOnce()
+    {
+        // Fifteen records heal after one retry each and use up the budget (reverse order: they are cleaned
+        // first). The last record's first failure then gets no retry, so the first error already carries
+        // the hint; the stored message must not repeat it.
+        var svc = new BudgetService();
+        var waits = new List<int>();
+        var runner = new TestRunner(svc) { Sleep = waits.Add };
+
+        var steps = new List<TestStep> { new() { StepNumber = 1, Action = "CreateRecord", Entity = "contoso_dauerhaft", Alias = "d" } };
+        steps.AddRange(Enumerable.Range(2, 15).Select(i => new TestStep { StepNumber = i, Action = "CreateRecord", Entity = "contoso_einmal", Alias = "e" + i }));
+        var result = runner.RunAll(new List<TestCase> { new() { Id = "BUDGET08", Title = "Hinweis nur einmal", Enabled = true, Steps = steps } });
+
+        Assert.Equal(15000, waits.Sum());
+        var cleanup = Assert.Single(result.Results[0].StepResults, s => s.Action == "Cleanup");
+        Assert.StartsWith("Cleanup: 15 gelöscht, 1 fehlgeschlagen", cleanup.Description);
+        var hint = "Wartebudget des Aufräumens von 15 s erschöpft";
+        Assert.Equal(1, (cleanup.Message!.Length - cleanup.Message.Replace(hint, "").Length) / hint.Length);
+    }
+
+    [Fact]
     public void CleanupWaitBudget_BudgetAbortOnlyInChildPath_StillReachesTheStoredMessage()
     {
         // Cleanup runs in reverse order: the two contoso_dauerhaft records first (full 1-2-3 chains, 12 s,
