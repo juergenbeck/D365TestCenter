@@ -94,6 +94,7 @@
       <RootComponent type="61" schemaName="jbe_/packs/demo-standard.json" behavior="0" />
       <RootComponent type="61" schemaName="jbe_/packs/empty.json" behavior="0" />
       <RootComponent type="61" schemaName="jbe_/packs/manifest.json" behavior="0" />
+      <RootComponent type="61" schemaName="jbe_/packs/standard-konfiguration.json" behavior="0" />
       <RootComponent type="61" schemaName="jbe_/packs/standard.json" behavior="0" />
       <RootComponent type="61" schemaName="jbe_/testcenter.html" behavior="0" />
       <RootComponent type="62" schemaName="jbe_D365TestCenter" behavior="0" />

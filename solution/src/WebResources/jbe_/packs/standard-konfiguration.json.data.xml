@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{bfe3a2c7-869a-4be8-b9d4-2baf902e5f84}</WebResourceId>
+  <Name>jbe_/packs/standard-konfiguration.json</Name>
+  <DisplayName>jbe_/packs/standard-konfiguration.json</DisplayName>
+  <WebResourceType>3</WebResourceType>
+  <IntroducedVersion>1.0.0.0</IntroducedVersion>
+  <IsEnabledForMobileClient>0</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/jbe_packsstandard-konfigurationjsonBFE3A2C7-869A-4BE8-B9D4-2BAF902E5F84</FileName>
+</WebResource>
