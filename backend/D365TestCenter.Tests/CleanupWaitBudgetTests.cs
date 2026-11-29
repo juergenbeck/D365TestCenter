@@ -48,6 +48,37 @@ public class CleanupWaitBudgetTests
         Assert.Equal(10, failures.Count);
         Assert.All(failures.Take(2), l => Assert.DoesNotContain("Wartebudget", l));
         Assert.All(failures.Skip(2), l => Assert.Contains("Wartebudget des Aufräumens von 15 s erschöpft", l));
+        // The stored blob (what the worker persists) carries both the first SQL error and the budget hint.
+        var json = AssertionResultsJson.Build(result.Results[0]);
+        Assert.Contains("Sql Number: 547", json);
+        Assert.Contains("Wartebudget", json);
+    }
+
+    [Fact]
+    public void CleanupWaitBudget_BudgetAbortOnlyInChildPath_StillReachesTheStoredMessage()
+    {
+        // Cleanup runs in reverse order: the two contoso_dauerhaft records first (full 1-2-3 chains, 12 s,
+        // no hint, the first error is the SQL conflict), then the free record whose declared child is
+        // being deleted concurrently forever: three child rounds use the last 3 s, the fourth is refused
+        // by the budget. Only the child path saw the budget; the stored message must still say so.
+        var svc = new BudgetService();
+        var waits = new List<int>();
+        var runner = new TestRunner(svc) { Sleep = waits.Add };
+
+        var steps = new List<TestStep>
+        {
+            new() { StepNumber = 1, Action = "CreateRecord", Entity = "contoso_frei", Alias = "frei",
+                CleanupChildren = new List<CleanupChildRelation> { new() { Entity = "contoso_kind", LookupField = "contoso_parentid" } } },
+            new() { StepNumber = 2, Action = "CreateRecord", Entity = "contoso_dauerhaft", Alias = "d1" },
+            new() { StepNumber = 3, Action = "CreateRecord", Entity = "contoso_dauerhaft", Alias = "d2" }
+        };
+        var result = runner.RunAll(new List<TestCase> { new() { Id = "BUDGET06", Title = "Budget nur im Kindpfad", Enabled = true, Steps = steps } });
+
+        Assert.Equal(new[] { 1000, 2000, 3000, 1000, 2000, 3000, 1000, 1000, 1000 }, waits);
+        var cleanup = Assert.Single(result.Results[0].StepResults, s => s.Action == "Cleanup");
+        Assert.Equal("Cleanup: 1 gelöscht, 3 fehlgeschlagen", cleanup.Description);
+        Assert.Contains("Sql Number: 547", cleanup.Message);
+        Assert.Contains("Wartebudget des Aufräumens von 15 s erschöpft", cleanup.Message);
     }
 
     [Fact]
