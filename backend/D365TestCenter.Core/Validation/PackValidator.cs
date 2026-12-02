@@ -197,18 +197,23 @@ public sealed class PackValidator : IPackValidator
     private static readonly Regex _reservedTimestampToken = new(
         @"\{TIMESTAMP_(?:MINUS|PLUS)_[^{}""]*\}", RegexOptions.Compiled);
 
-    // recordRef also accepts the RECORD prefix case-insensitively (TestRunner, UpdateRecord).
+    // The step-level recordRef/alias also accept the RECORD prefix case-insensitively
+    // (TestRunner, UpdateRecord: alias = recordRef ?? alias, StartsWith OrdinalIgnoreCase).
     private static readonly Regex _recordRefCaseInsensitive = new(
         @"^\{RECORD:\w+\}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
-    /// Step keys whose values the engine never runs through <see cref="PlaceholderEngine"/>:
-    /// inline documentation (same allowlist as STEP_KEY_UNKNOWN), a JavaScript expression for
-    /// BrowserAction evaluate, and the regular expression of expectException.messageMatches.
-    /// Braces there are JavaScript or regex syntax, not placeholders.
+    /// Step-level keys whose values the engine never runs through <see cref="PlaceholderEngine"/>:
+    /// a JavaScript expression for BrowserAction evaluate. Inline documentation keys (same
+    /// allowlist as STEP_KEY_UNKNOWN) are skipped at step level too, and messageMatches only
+    /// directly under expectException (it is a regex). Exclusions are bound to these model
+    /// paths only: the same names inside 'fields' or other payload stay checked.
     /// </summary>
-    private static readonly HashSet<string> _notResolvedKeys =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "expression", "messageMatches" };
+    private static readonly HashSet<string> _notResolvedStepKeys =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "expression" };
+
+    private static readonly HashSet<string> _caseInsensitiveRecordStepKeys =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "recordRef", "alias" };
 
     /// <summary>
     /// PLACEHOLDER_UNKNOWN: flags a placeholder-shaped token in a step that the
@@ -231,7 +236,7 @@ public sealed class PackValidator : IPackValidator
             catch { continue; } // not reachable from a JSON pack; other rules see the step
 
             var reported = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (key, text) in ResolvableStrings(root, null))
+            foreach (var (path, text) in ResolvableStrings(root, ""))
             {
                 var tokens = _placeholderToken.Matches(text).Cast<Match>()
                     .Concat(_reservedTimestampToken.Matches(text).Cast<Match>())
@@ -239,7 +244,7 @@ public sealed class PackValidator : IPackValidator
                 foreach (var token in tokens)
                 {
                     if (PlaceholderEngine.IsKnownPlaceholder(token)) continue;
-                    if (string.Equals(key, "recordRef", StringComparison.OrdinalIgnoreCase)
+                    if (_caseInsensitiveRecordStepKeys.Contains(path)
                         && _recordRefCaseInsensitive.IsMatch(token)) continue;
                     if (!reported.Add(token)) continue;
 
@@ -260,25 +265,33 @@ public sealed class PackValidator : IPackValidator
         }
     }
 
-    /// <summary>All string values of a serialized step with their property name, skipping
-    /// <see cref="_notResolvedKeys"/> and the inline-documentation keys.</summary>
-    private static IEnumerable<(string? Key, string Text)> ResolvableStrings(JToken token, string? key)
+    /// <summary>All string values of a serialized step with their JSON path relative to the
+    /// step ("fields.name", "expectException.messageContains"), skipping only the model paths
+    /// that are not resolution sites: step-level <see cref="_notResolvedStepKeys"/> and
+    /// documentation keys, and expectException.messageMatches.</summary>
+    private static IEnumerable<(string Path, string Text)> ResolvableStrings(JToken token, string path)
     {
         switch (token)
         {
             case JObject obj:
                 foreach (var prop in obj.Properties())
                 {
-                    if (_notResolvedKeys.Contains(prop.Name) || _stepKeyAnnotationAllowlist.Contains(prop.Name)) continue;
-                    foreach (var item in ResolvableStrings(prop.Value, prop.Name)) yield return item;
+                    if (path.Length == 0
+                        && (_notResolvedStepKeys.Contains(prop.Name) || _stepKeyAnnotationAllowlist.Contains(prop.Name)))
+                        continue;
+                    if (string.Equals(path, "expectException", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(prop.Name, "messageMatches", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var childPath = path.Length == 0 ? prop.Name : path + "." + prop.Name;
+                    foreach (var item in ResolvableStrings(prop.Value, childPath)) yield return item;
                 }
                 break;
             case JArray arr:
                 foreach (var child in arr)
-                    foreach (var item in ResolvableStrings(child, key)) yield return item;
+                    foreach (var item in ResolvableStrings(child, path)) yield return item;
                 break;
             case JValue val when val.Type == JTokenType.String:
-                yield return (key, (string)val!);
+                yield return (path, (string)val!);
                 break;
         }
     }

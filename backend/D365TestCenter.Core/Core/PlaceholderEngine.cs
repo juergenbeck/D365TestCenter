@@ -100,8 +100,8 @@ public sealed class PlaceholderEngine
         result = result
             .Replace("{TESTID}", ctx.TestId)
             .Replace("{PREFIX}", "ITT")
-            .Replace("{TIMESTAMP}", now.ToString("yyyyMMdd_HHmmss_fff"))
-            .Replace("{TIMESTAMP_COMPACT}", now.ToString("yyyyMMddHHmmssfff"))
+            .Replace("{TIMESTAMP}", now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture))
+            .Replace("{TIMESTAMP_COMPACT}", now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture))
             .Replace("{TIMESTAMP_ISO}", now.ToString("O"))
             .Replace("{GUID}", Guid.NewGuid().ToString("N").Substring(0, 8))
             .Replace("{NOW_UTC}", now.ToString("O"))
@@ -111,13 +111,16 @@ public sealed class PlaceholderEngine
         // same format as {TIMESTAMP}, anchored on the same 'now'. The former fixed names
         // (MINUS_30M, MINUS_1H..3H, MINUS_1D, PLUS_1H, PLUS_2H, PLUS_1D) are instances of this
         // rule and resolve to the same value (ADR-2026-12-02-1903). n is capped at four digits
-        // so a typo cannot overflow DateTime; longer numbers stay a literal. Formatted with the
-        // current culture exactly like {TIMESTAMP} and the former fixed names, so a non-Gregorian
-        // caller culture (e.g. th-TH) yields the same value as before; ASCII digits only, so
-        // IsKnownPlaceholder and int.Parse agree.
+        // so a typo cannot overflow DateTime; longer numbers stay a literal; ASCII digits only,
+        // so IsKnownPlaceholder and int.Parse agree.
+        // The whole TIMESTAMP family is formatted with the invariant (Gregorian) calendar:
+        // TestRunner reads "yyyyMMdd_HHmmss" back as a Gregorian date for DateTime fields, so a
+        // caller culture with another calendar (e.g. th-TH, year 2569) used to write a date
+        // 543 years off. Under Gregorian cultures (de-DE, en-US, the plugin sandbox) the value
+        // is unchanged (Codex review run 2, ADR-2026-12-02-1903).
         result = RelativeTimestampPattern.Replace(result, m =>
             ApplyOffset(now, m.Groups[1].Value, int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), m.Groups[3].Value)
-                .ToString("yyyyMMdd_HHmmss_fff"));
+                .ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
 
         // Legacy-Aliase {CONTACT_ID} und {ACCOUNT_ID} für JS-Engine-Kompatibilität:
         // Erster registrierter Record vom entsprechenden Typ wird genutzt.

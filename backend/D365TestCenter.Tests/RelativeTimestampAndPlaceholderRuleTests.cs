@@ -242,21 +242,26 @@ public class RelativeTimestampAndPlaceholderRuleTests
     }
 
     /// <summary>
-    /// Codex blocker 1: under a non-Gregorian culture the relative stamps must use the same
-    /// calendar as {TIMESTAMP} and as the former fixed names did (current culture).
+    /// Codex blockers run 1 and 2: under a non-Gregorian caller culture (th-TH) the whole
+    /// TIMESTAMP family stays Gregorian, because TestRunner reads the digits back as a
+    /// Gregorian date for DateTime fields. {TIMESTAMP_MINUS_3D} must mean three days ago.
     /// </summary>
     [Fact]
-    public void ThaiCulture_RelativeStampUsesSameCalendarAsTimestamp()
+    public void ThaiCulture_TimestampFamilyStaysGregorian()
     {
         var saved = CultureInfo.CurrentCulture;
         try
         {
             CultureInfo.CurrentCulture = new CultureInfo("th-TH");
-            var parts = _engine.Resolve("{TIMESTAMP}|{TIMESTAMP_PLUS_0D}|{TIMESTAMP_MINUS_1H}", Ctx()).Split('|');
+            var before = DateTime.UtcNow;
+            var parts = _engine.Resolve("{TIMESTAMP}|{TIMESTAMP_PLUS_0D}|{TIMESTAMP_MINUS_3D}|{TIMESTAMP_COMPACT}", Ctx()).Split('|');
             Assert.Equal(parts[0], parts[1]);
-            // Same calendar year as {TIMESTAMP} (unless the hour crosses a year boundary).
-            Assert.Equal(parts[0].Substring(0, 4), parts[2].Substring(0, 4));
-            Assert.NotEqual(DateTime.UtcNow.Year.ToString(CultureInfo.InvariantCulture), parts[0].Substring(0, 4));
+            var stamp = DateTime.ParseExact(parts[0], Format, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+            Assert.True(Math.Abs((stamp - before).TotalSeconds) < 60, $"{parts[0]} is not now ({before:O})");
+            var minus3 = DateTime.ParseExact(parts[2], Format, CultureInfo.InvariantCulture);
+            Assert.Equal(TimeSpan.FromDays(-3), minus3 - DateTime.ParseExact(parts[0], Format, CultureInfo.InvariantCulture));
+            Assert.StartsWith(parts[0].Substring(0, 8), parts[3]);
         }
         finally
         {
@@ -336,6 +341,39 @@ public class RelativeTimestampAndPlaceholderRuleTests
         };
         var findings = Unknown(Tc(Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = "x" }), update));
         var finding = Assert.Single(findings);
+        Assert.Equal(2, finding.StepNumber);
+    }
+
+    /// <summary>Codex blocker run 2: exclusions are bound to model paths, not to names in payload.</summary>
+    [Theory]
+    [InlineData("note")]
+    [InlineData("comment")]
+    [InlineData("expression")]
+    [InlineData("messageMatches")]
+    public void PayloadFieldsNamedLikeExcludedKeys_AreStillChecked(string fieldName)
+    {
+        var tc = Tc(Create(1, "c1", new Dictionary<string, object?> { [fieldName] = "{CURRENT_USER}" }));
+        Assert.Single(Unknown(tc));
+    }
+
+    [Fact]
+    public void ExpectExceptionMessageContains_IsStillChecked()
+    {
+        var step = Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = "x" });
+        step.ExpectException = new ExpectExceptionSpec { MessageContains = "{CURRENT_USER}" };
+        Assert.Single(Unknown(Tc(step)));
+    }
+
+    /// <summary>Codex blocker run 2: the case-insensitive RECORD exception holds only for step-level recordRef/alias.</summary>
+    [Fact]
+    public void RequestParameterNamedRecordRef_GetsNoRecordException()
+    {
+        var exec = new TestStep
+        {
+            StepNumber = 2, Action = "ExecuteRequest", RequestName = "x",
+            Fields = new Dictionary<string, object?> { ["recordRef"] = "{record:c1}" }
+        };
+        var finding = Assert.Single(Unknown(Tc(Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = "x" }), exec)));
         Assert.Equal(2, finding.StepNumber);
     }
 }
