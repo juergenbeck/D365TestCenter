@@ -3746,6 +3746,10 @@ const AliasAutocomplete = {
         for (const sp of sysPlaceholders) {
             if (sp.toLowerCase().includes(partial)) result.push({ text: sp, category: "System" });
         }
+        // Allgemeine Abstandsform aus dem Getippten (ADR-2026-12-03-0055), ohne Doppelte.
+        for (const rt of relativeTimestampSuggestions(partial)) {
+            if (!result.some(r => r.text === rt)) result.push({ text: rt, category: "System" });
+        }
         // Generated
         // Quelle ist PlaceholderEngine.GenerateTypedValue im C#-Core, siehe Hinweis oben.
         const genTypes = ["firstname", "lastname", "email", "phone", "mobile", "phone_international",
@@ -3757,6 +3761,24 @@ const AliasAutocomplete = {
         return result.slice(0, 20);
     }
 };
+
+/**
+ * Concrete suggestions for the general relative time stamp the engine resolves:
+ * {TIMESTAMP_MINUS_<n><M|H|D>} and {TIMESTAMP_PLUS_<n><M|H|D>}, n with one to four digits.
+ * Quelle ist PlaceholderEngine.RelativeTimestampPattern im C#-Core
+ * (\{TIMESTAMP_(MINUS|PLUS)_([0-9]{1,4})([MHD])\}, Großschreibung verlangt); diese Regel ist eine
+ * Kopie davon und muss mitgezogen werden, wenn die Engine sich ändert (ADR-2026-12-03-0055).
+ * A template such as TIMESTAMP_MINUS_<n>D is never suggested: a suggestion is inserted verbatim.
+ * @param {string} partial lower-case text typed after the opening brace
+ * @returns {string[]} upper-case placeholder names without braces
+ */
+function relativeTimestampSuggestions(partial) {
+    const m = /^timestamp_(minus|plus)_([0-9]{1,4})([mhd]?)$/.exec(partial || "");
+    if (!m) return [];
+    const head = "TIMESTAMP_" + m[1].toUpperCase() + "_" + m[2];
+    const units = m[3] ? [m[3].toUpperCase()] : ["M", "H", "D"];
+    return units.map(u => head + u);
+}
 
 /* ====== Visual Editor: EditorValidator ====== */
 
@@ -7562,7 +7584,10 @@ const HelpContent = {
 <table class="help-table">
 <tr><th>Platzhalter</th><th>Wird ersetzt durch</th></tr>
 <tr><td><code>{GUID}</code></td><td>Neue GUID</td></tr>
-<tr><td><code>{TIMESTAMP}</code></td><td>Aktueller Zeitstempel</td></tr>
+<tr><td><code>{TIMESTAMP}</code></td><td>Aktueller Zeitstempel in UTC, Format <code>yyyyMMdd_HHmmss_fff</code></td></tr>
+<tr><td><code>{TIMESTAMP_ISO}</code></td><td>Aktueller Zeitstempel in UTC als ISO 8601</td></tr>
+<tr><td><code>{TIMESTAMP_MINUS_&lt;n&gt;&lt;M|H|D&gt;}</code></td><td>Zeitstempel vor n Minuten, Stunden oder Tagen, Format wie <code>{TIMESTAMP}</code>; n hat ein bis vier Ziffern, die Einheit wird großgeschrieben. Beispiel <code>{TIMESTAMP_MINUS_3D}</code></td></tr>
+<tr><td><code>{TIMESTAMP_PLUS_&lt;n&gt;&lt;M|H|D&gt;}</code></td><td>Dasselbe in die Zukunft, etwa <code>{TIMESTAMP_PLUS_30M}</code></td></tr>
 <tr><td><code>{GENERATED:feld}</code></td><td>Generierter Wert, wiederverwendbar</td></tr>
 <tr><td><code>{CONTACT_ID}</code></td><td>ID des erstellten Contacts</td></tr>
 <tr><td><code>{ACCOUNT_ID}</code></td><td>ID des erstellten Accounts</td></tr>
