@@ -1023,6 +1023,37 @@ public class PackValidatorTests
         Assert.Equal(2, findings.Count);
         Assert.Contains(findings, f => f.Message.Contains("step 1 in list order"));
         Assert.Contains(findings, f => f.Message.Contains("step 2 in list order"));
+
+        // Same for the general text scan, which is where the per-position dedup lives.
+        var general = AliasFindings(
+            new TestStep { StepNumber = 0, Action = "CreateRecord", Entity = "accounts",
+                Fields = new Dictionary<string, object?> { ["description"] = "{ghost.id}" } },
+            new TestStep { StepNumber = 0, Action = "CreateRecord", Entity = "accounts",
+                Fields = new Dictionary<string, object?> { ["description"] = "{ghost.id}" } });
+        Assert.Equal(2, general.Count);
+        Assert.Contains(general, f => f.Message.Contains("step 1 in list order"));
+        Assert.Contains(general, f => f.Message.Contains("step 2 in list order"));
+    }
+
+    [Fact]
+    public void RecordRegistry_VirtualRecord_NeverServesNonAssertConsumers()
+    {
+        // Only the AssertionEngine reads FoundRecords; UpdateRecord/RetrieveRecord look up
+        // TestContext.Records, even with 'entity' or a virtual field on the step.
+        var env = new TestStep { StepNumber = 1, Action = "RetrieveEnvironmentVariable", Alias = "env",
+            SchemaName = "contoso_x" };
+        Assert.Single(AliasFindings(env, new TestStep { StepNumber = 2, Action = "UpdateRecord",
+            RecordRef = "{record:env}", Entity = "environmentvariablevalue",
+            Fields = new Dictionary<string, object?> { ["value"] = "y" } }));
+        Assert.Single(AliasFindings(env, new TestStep { StepNumber = 2, Action = "RetrieveRecord",
+            Alias = "{record:env}", Entity = "environmentvariablevalue", Field = "value" }));
+    }
+
+    [Fact]
+    public void PlaceholderUnknown_SilentForTheWholeUnwrappedValue()
+    {
+        var tc = TestCaseWith(CreateStep(1, "a.b"), DeleteStep(2, "{record:a.b}"));
+        Assert.DoesNotContain(new PackValidator().ValidateOne(tc).Findings, f => f.Code == "PLACEHOLDER_UNKNOWN");
     }
 
     [Fact]
