@@ -25,6 +25,64 @@ public sealed class PlaceholderEngine
     private static readonly Regex OutputAliasPattern = new(
         @"\{(\w+)\.outputs\.(\w+)(?:\[type=(\w+)\])?\}", RegexOptions.Compiled);
 
+    // ADR-2026-12-02-1903: general relative time stamp, e.g. {TIMESTAMP_MINUS_3D}.
+    private static readonly Regex RelativeTimestampPattern = new(
+        @"\{TIMESTAMP_(MINUS|PLUS)_(\d{1,4})([MHD])\}", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Fixed-name placeholders that <see cref="Resolve"/> replaces literally. {CONTACT_ID} and
+    /// {ACCOUNT_ID} resolve only once a record of that type is registered, but are valid names.
+    /// </summary>
+    public static readonly IReadOnlyCollection<string> StaticPlaceholderNames = new[]
+    {
+        "TESTID", "PREFIX", "TIMESTAMP", "TIMESTAMP_COMPACT", "TIMESTAMP_ISO",
+        "GUID", "NOW_UTC", "NOW_MINUS_1H", "CONTACT_ID", "ACCOUNT_ID",
+    };
+
+    private static readonly HashSet<string> StaticPlaceholderSet =
+        new(StaticPlaceholderNames, StringComparer.Ordinal);
+
+    /// <summary>
+    /// True when <paramref name="token"/> (a full token including the braces, e.g.
+    /// "{TIMESTAMP_MINUS_3D}") has a shape that <see cref="Resolve"/> knows how to resolve.
+    /// Says nothing about whether a referenced alias or data-row column exists at runtime
+    /// (that is ALIAS_UNDEFINED's job). Single source for the pack validator's
+    /// PLACEHOLDER_UNKNOWN rule, so the validator cannot drift from the engine
+    /// (ADR-2026-12-02-1903).
+    /// </summary>
+    public static bool IsKnownPlaceholder(string token)
+    {
+        if (string.IsNullOrEmpty(token) || token.Length < 3 || token[0] != '{' || token[token.Length - 1] != '}')
+            return false;
+        if (StaticPlaceholderSet.Contains(token.Substring(1, token.Length - 2)))
+            return true;
+        return IsFullMatch(RelativeTimestampPattern, token)
+            || IsFullMatch(GeneratedPattern, token)
+            || IsFullMatch(RecordPattern, token)
+            || IsFullMatch(ResultPattern, token)
+            || IsFullMatch(RowPattern, token)
+            || IsFullMatch(OutputAliasPattern, token)
+            || IsFullMatch(AliasFieldPattern, token)
+            || IsFullMatch(AliasIdPattern, token);
+    }
+
+    private static bool IsFullMatch(Regex pattern, string token)
+    {
+        var m = pattern.Match(token);
+        return m.Success && m.Index == 0 && m.Length == token.Length;
+    }
+
+    private static DateTime ApplyOffset(DateTime now, string direction, int amount, string unit)
+    {
+        var signed = direction == "MINUS" ? -amount : amount;
+        return unit switch
+        {
+            "M" => now.AddMinutes(signed),
+            "H" => now.AddHours(signed),
+            _ => now.AddDays(signed),
+        };
+    }
+
     private readonly Bogus.Faker _faker = new Bogus.Faker("de");
 
     /// <summary>
@@ -44,18 +102,19 @@ public sealed class PlaceholderEngine
             .Replace("{PREFIX}", "ITT")
             .Replace("{TIMESTAMP}", now.ToString("yyyyMMdd_HHmmss_fff"))
             .Replace("{TIMESTAMP_COMPACT}", now.ToString("yyyyMMddHHmmssfff"))
-            .Replace("{TIMESTAMP_MINUS_1H}", now.AddHours(-1).ToString("yyyyMMdd_HHmmss_fff"))
-            .Replace("{TIMESTAMP_MINUS_2H}", now.AddHours(-2).ToString("yyyyMMdd_HHmmss_fff"))
-            .Replace("{TIMESTAMP_MINUS_3H}", now.AddHours(-3).ToString("yyyyMMdd_HHmmss_fff"))
-            .Replace("{TIMESTAMP_MINUS_30M}", now.AddMinutes(-30).ToString("yyyyMMdd_HHmmss_fff"))
-            .Replace("{TIMESTAMP_MINUS_1D}", now.AddDays(-1).ToString("yyyyMMdd_HHmmss_fff"))
-            .Replace("{TIMESTAMP_PLUS_1H}", now.AddHours(1).ToString("yyyyMMdd_HHmmss_fff"))
-            .Replace("{TIMESTAMP_PLUS_2H}", now.AddHours(2).ToString("yyyyMMdd_HHmmss_fff"))
-            .Replace("{TIMESTAMP_PLUS_1D}", now.AddDays(1).ToString("yyyyMMdd_HHmmss_fff"))
             .Replace("{TIMESTAMP_ISO}", now.ToString("O"))
             .Replace("{GUID}", Guid.NewGuid().ToString("N").Substring(0, 8))
             .Replace("{NOW_UTC}", now.ToString("O"))
             .Replace("{NOW_MINUS_1H}", now.AddHours(-1).ToString("O"));
+
+        // {TIMESTAMP_MINUS_<n><M|H|D>} / {TIMESTAMP_PLUS_<n><M|H|D>}: relative time stamp in the
+        // same format as {TIMESTAMP}, anchored on the same 'now'. The former fixed names
+        // (MINUS_30M, MINUS_1H..3H, MINUS_1D, PLUS_1H, PLUS_2H, PLUS_1D) are instances of this
+        // rule and resolve to the same value (ADR-2026-12-02-1903). n is capped at four digits
+        // so a typo cannot overflow DateTime; longer numbers stay a literal.
+        result = RelativeTimestampPattern.Replace(result, m =>
+            ApplyOffset(now, m.Groups[1].Value, int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), m.Groups[3].Value)
+                .ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
 
         // Legacy-Aliase {CONTACT_ID} und {ACCOUNT_ID} für JS-Engine-Kompatibilität:
         // Erster registrierter Record vom entsprechenden Typ wird genutzt.

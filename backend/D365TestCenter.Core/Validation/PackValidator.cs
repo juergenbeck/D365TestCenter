@@ -26,6 +26,7 @@ namespace D365TestCenter.Core.Validation;
 ///   STEP_KEY_UNKNOWN            - unknown step-level key silently dropped on parse (e.g. withinSeconds/timeoutMs), Warning (Backlog N)
 ///   ALIAS_UNDEFINED             - alias reference ({alias.id}/{RECORD:alias}/...) with no prior defining step, Warning (OE-6 Phase 2 symbol-table, Backlog J)
 ///   CONDITION_MALFORMED         - step 'condition' not well-formed: empty, mixed single+all/any, empty all/any, unknown/missing operator or missing left (Error); value operator without right (Warning). ADR-0011 Phase 4.
+///   PLACEHOLDER_UNKNOWN         - placeholder-shaped token the PlaceholderEngine does not resolve (stays a literal at runtime), Warning (ADR-2026-12-02-1903)
 ///
 /// Phase 2 metadata-aware checks run only when an EntityMetadataCache for the
 /// target env is supplied (CLI 'validate --org'); they never run in the
@@ -179,6 +180,55 @@ public sealed class PackValidator : IPackValidator
 
         // ALIAS_UNDEFINED (OE-6 Phase 2, symbol-table half / Backlog J)
         CheckAliasSymbolTable(tc, report);
+
+        // PLACEHOLDER_UNKNOWN (ADR-2026-12-02-1903)
+        CheckUnknownPlaceholders(tc, report);
+    }
+
+    // Placeholder-shaped token: '{', a letter or underscore, word characters with '.' or ':'
+    // as separators, an optional [type=x] filter, '}'. A JSON object ('{"a":1}'), a GUID in
+    // braces or a format item ('{0}') does not start with a letter/underscore and is not matched.
+    private static readonly Regex _placeholderToken = new(
+        @"\{[A-Za-z_]\w*(?:[.:]\w+)*(?:\[type=\w+\])?\}", RegexOptions.Compiled);
+
+    /// <summary>
+    /// PLACEHOLDER_UNKNOWN: flags a placeholder-shaped token in a step that the
+    /// <see cref="PlaceholderEngine"/> does not resolve, e.g. a typo or a time offset the
+    /// engine lacked (B8: '{TIMESTAMP_MINUS_3D}' before ADR-2026-12-02-1903). Such a token
+    /// stays a literal at runtime and the step silently tests something else. The engine
+    /// is asked via <see cref="PlaceholderEngine.IsKnownPlaceholder"/>, so there is no second
+    /// list to drift. Warning, not Error: tokens that an import script replaces before
+    /// upload are legitimate in a raw pack, and the runtime does not abort on a literal either.
+    /// One finding per (token, step).
+    /// </summary>
+    private static void CheckUnknownPlaceholders(TestCase tc, ValidationReport report)
+    {
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var step in tc.Steps)
+        {
+            string json;
+            try { json = JsonConvert.SerializeObject(step); }
+            catch { json = ""; }
+
+            foreach (Match m in _placeholderToken.Matches(json))
+            {
+                var token = m.Value;
+                if (PlaceholderEngine.IsKnownPlaceholder(token)) continue;
+                if (!reported.Add($"{token}|{step.StepNumber}")) continue;
+
+                report.Add(new ValidationFinding
+                {
+                    TestId = tc.Id,
+                    StepNumber = step.StepNumber,
+                    Severity = ValidationSeverity.Warning,
+                    Code = "PLACEHOLDER_UNKNOWN",
+                    Message = $"Step uses '{token}', which the placeholder engine does not resolve. " +
+                              "It stays a literal at runtime.",
+                    Suggestion = "Fix the name (e.g. {TIMESTAMP_MINUS_<n><M|H|D>}, {alias.fields.x}, {GENERATED:x}), " +
+                                 "or ignore this warning if an import script replaces the token before upload."
+                });
+            }
+        }
     }
 
     /// <summary>
