@@ -200,7 +200,7 @@ public sealed class PackValidator : IPackValidator
     // The step-level recordRef/alias also accept the RECORD prefix case-insensitively
     // (TestRunner, UpdateRecord: alias = recordRef ?? alias, StartsWith OrdinalIgnoreCase).
     private static readonly Regex _recordRefCaseInsensitive = new(
-        @"^\{RECORD:\w+\}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        @"^\{RECORD:(\w+)\}\z", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
     /// Step-level keys whose values the engine never runs through <see cref="PlaceholderEngine"/>:
@@ -224,21 +224,41 @@ public sealed class PackValidator : IPackValidator
     {
         if (!string.Equals(text, token, StringComparison.Ordinal) || !_recordRefCaseInsensitive.IsMatch(token))
             return false;
+        var picked = RunnerPickedRecordReferencePath(step);
+        return picked != null && string.Equals(path, picked, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The one place that says which step-level reference the runner reads as a record alias,
+    /// unwrapping a RECORD prefix of any case: "recordRef" or "alias" (the serialized property
+    /// name), or null if the action reads none. Mirrors TestRunner/AssertionEngine: UpdateRecord,
+    /// DeleteRecord and WaitForFieldValue use recordRef ?? alias, RetrieveRecord alias ?? recordRef,
+    /// an Assert with target Record recordRef. Used by PLACEHOLDER_UNKNOWN (no finding where the
+    /// runner unwraps) and ALIAS_UNDEFINED (lowercase {record:x} there is an alias reference).
+    /// </summary>
+    private static string? RunnerPickedRecordReferencePath(TestStep step)
+    {
         var action = step.Action ?? "";
-        string? picked;
         if (action.Equals("UpdateRecord", StringComparison.OrdinalIgnoreCase)
             || action.Equals("DeleteRecord", StringComparison.OrdinalIgnoreCase)
             || action.Equals("WaitForFieldValue", StringComparison.OrdinalIgnoreCase))
-            picked = step.RecordRef != null ? "recordRef" : "alias";
-        else if (action.Equals("RetrieveRecord", StringComparison.OrdinalIgnoreCase))
-            picked = step.Alias != null ? "alias" : "recordRef";
-        else if (action.Equals("Assert", StringComparison.OrdinalIgnoreCase)
-                 && string.Equals(step.Target, "Record", StringComparison.OrdinalIgnoreCase))
-            picked = "recordRef";
-        else
-            picked = null;
-        return picked != null && string.Equals(path, picked, StringComparison.Ordinal);
+            return step.RecordRef != null ? "recordRef" : "alias";
+        if (action.Equals("RetrieveRecord", StringComparison.OrdinalIgnoreCase))
+            return step.Alias != null ? "alias" : "recordRef";
+        if (action.Equals("Assert", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(step.Target, "Record", StringComparison.OrdinalIgnoreCase))
+            return "recordRef";
+        return null;
     }
+
+    /// <summary>Value of the reference <see cref="RunnerPickedRecordReferencePath"/> names, or null.</summary>
+    private static string? RunnerPickedRecordReferenceValue(TestStep step) =>
+        RunnerPickedRecordReferencePath(step) switch
+        {
+            "recordRef" => step.RecordRef,
+            "alias" => step.Alias,
+            _ => null
+        };
 
     /// <summary>
     /// PLACEHOLDER_UNKNOWN: flags a placeholder-shaped token in a step that the
@@ -404,7 +424,7 @@ public sealed class PackValidator : IPackValidator
             try { json = JsonConvert.SerializeObject(step); }
             catch { json = ""; }
 
-            foreach (var (alias, kind) in ExtractAliasReferences(json))
+            foreach (var (alias, kind) in ExtractAliasReferences(json).Concat(RunnerUnwrappedRecordReference(step)))
             {
                 if (defined.Contains(alias)) continue;
                 // Dedup per (alias, step) so a reference used twice in one step
@@ -428,6 +448,21 @@ public sealed class PackValidator : IPackValidator
             if (!string.IsNullOrWhiteSpace(step.Alias)) defined.Add(step.Alias!.Trim());
             if (!string.IsNullOrWhiteSpace(step.OutputAlias)) defined.Add(step.OutputAlias!.Trim());
         }
+    }
+
+    /// <summary>
+    /// {record:x} with the RECORD prefix in any case, as the whole value of the reference the
+    /// runner picks (<see cref="RunnerPickedRecordReferencePath"/>): the runner unwraps it itself and
+    /// looks up alias x, so x is an alias reference there even though the case-sensitive
+    /// PlaceholderEngine pattern above does not see a lowercase prefix (ADR-2026-12-02-2334).
+    /// Same kind as the uppercase form, so the per-step dedup reports it once.
+    /// </summary>
+    private static IEnumerable<(string Alias, string Kind)> RunnerUnwrappedRecordReference(TestStep step)
+    {
+        var value = RunnerPickedRecordReferenceValue(step);
+        if (value == null) yield break;
+        var m = _recordRefCaseInsensitive.Match(value);
+        if (m.Success) yield return (m.Groups[1].Value, "{RECORD:alias}");
     }
 
     private static IEnumerable<(string Alias, string Kind)> ExtractAliasReferences(string json)

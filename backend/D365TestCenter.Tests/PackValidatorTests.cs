@@ -859,6 +859,76 @@ public class PackValidatorTests
         Assert.DoesNotContain(new PackValidator().ValidateOne(tc).Findings, f => f.Code == "ALIAS_UNDEFINED");
     }
 
+    // ── ALIAS_UNDEFINED for {record:x} where the runner unwraps it (ADR-2026-12-02-2334) ──
+
+    public static IEnumerable<object[]> RunnerUnwrappedReferenceSteps()
+    {
+        yield return new object[] { "UpdateRecord recordRef", new TestStep { StepNumber = 1, Action = "UpdateRecord",
+            RecordRef = "{record:ghost}", Fields = new Dictionary<string, object?> { ["name"] = "x" } } };
+        yield return new object[] { "DeleteRecord recordRef", new TestStep { StepNumber = 1, Action = "DeleteRecord",
+            RecordRef = "{record:ghost}" } };
+        yield return new object[] { "WaitForFieldValue recordRef", new TestStep { StepNumber = 1, Action = "WaitForFieldValue",
+            RecordRef = "{record:ghost}", Fields = new Dictionary<string, object?> { ["name"] = null }, ExpectedValue = "x" } };
+        yield return new object[] { "RetrieveRecord alias", new TestStep { StepNumber = 1, Action = "RetrieveRecord",
+            Alias = "{record:ghost}" } };
+        yield return new object[] { "Assert Record recordRef", new TestStep { StepNumber = 1, Action = "Assert", Target = "Record",
+            RecordRef = "{record:ghost}", Field = "name", Operator = "Equals", Value = "x" } };
+        yield return new object[] { "mixed case prefix", new TestStep { StepNumber = 1, Action = "DeleteRecord",
+            RecordRef = "{Record:ghost}" } };
+        yield return new object[] { "UpdateRecord alias only", new TestStep { StepNumber = 1, Action = "UpdateRecord",
+            Alias = "{record:ghost}", Fields = new Dictionary<string, object?> { ["name"] = "x" } } };
+    }
+
+    [Theory]
+    [MemberData(nameof(RunnerUnwrappedReferenceSteps))]
+    public void AliasUndefined_LowercaseRecordPrefixWhereRunnerUnwraps_Flags(string site, TestStep step)
+    {
+        var finding = AssertSingle(new PackValidator().ValidateOne(TestCaseWith(step)), "ALIAS_UNDEFINED");
+        Assert.True(finding.Message.Contains("'ghost'"), $"{site}: {finding.Message}");
+        Assert.Equal(ValidationSeverity.Warning, finding.Severity);
+    }
+
+    [Fact]
+    public void AliasUndefined_LowercaseRecordPrefixToDefinedAlias_NoFinding()
+    {
+        var tc = TestCaseWith(
+            new TestStep { StepNumber = 1, Action = "CreateRecord", Entity = "accounts", Alias = "acc",
+                Fields = new Dictionary<string, object?> { ["name"] = "x" } },
+            new TestStep { StepNumber = 2, Action = "UpdateRecord", RecordRef = "{record:acc}",
+                Fields = new Dictionary<string, object?> { ["name"] = "y" } },
+            new TestStep { StepNumber = 3, Action = "Assert", Target = "Record",
+                RecordRef = "{record:acc}", Field = "name", Operator = "Equals", Value = "y" });
+        Assert.DoesNotContain(new PackValidator().ValidateOne(tc).Findings, f => f.Code == "ALIAS_UNDEFINED");
+    }
+
+    [Fact]
+    public void AliasUndefined_LowercaseRecordPrefixWhereRunnerDoesNotUnwrap_NoAliasFinding()
+    {
+        // In 'fields' the token goes through the case-sensitive PlaceholderEngine and stays a
+        // literal (PLACEHOLDER_UNKNOWN reports that); an UpdateRecord with recordRef never reads
+        // its 'alias'. Neither is an alias lookup, so ALIAS_UNDEFINED stays silent.
+        var tc = TestCaseWith(
+            new TestStep { StepNumber = 1, Action = "CreateRecord", Entity = "accounts", Alias = "acc",
+                Fields = new Dictionary<string, object?> { ["description"] = "{record:ghost}" } },
+            new TestStep { StepNumber = 2, Action = "UpdateRecord", RecordRef = "{acc.id}", Alias = "{record:ghost}",
+                Fields = new Dictionary<string, object?> { ["name"] = "y" } });
+        var report = new PackValidator().ValidateOne(tc);
+        Assert.DoesNotContain(report.Findings, f => f.Code == "ALIAS_UNDEFINED");
+        Assert.Contains(report.Findings, f => f.Code == "PLACEHOLDER_UNKNOWN" && f.StepNumber == 1);
+    }
+
+    [Fact]
+    public void AliasUndefined_UppercaseRecordPrefixWhereRunnerUnwraps_ReportedOnce()
+    {
+        var tc = TestCaseWith(new TestStep
+        {
+            StepNumber = 1, Action = "Assert", Target = "Record",
+            RecordRef = "{RECORD:ghost}", Field = "name", Operator = "Equals", Value = "x"
+        });
+        var finding = AssertSingle(new PackValidator().ValidateOne(tc), "ALIAS_UNDEFINED");
+        Assert.Contains("'ghost'", finding.Message);
+    }
+
     // ════════════════════════════════════════════════════════════════
     //  ENTITY_UNKNOWN / FIELD_UNKNOWN (OE-8 Phase 2 metadata-aware, Backlog J)
     // ════════════════════════════════════════════════════════════════
