@@ -224,4 +224,118 @@ public class RelativeTimestampAndPlaceholderRuleTests
             });
         Assert.DoesNotContain(new PackValidator().ValidateOne(tc).Findings, f => f.Code == "PLACEHOLDER_UNKNOWN");
     }
+
+    // ── Korrekturen nach der Codex-Zweitprüfung (Lauf 1) ───────────────
+
+    /// <summary>Exact offset against {TIMESTAMP} from the same Resolve call (same 'now').</summary>
+    [Theory]
+    [InlineData("{TIMESTAMP_MINUS_3D}", -3 * 86400)]
+    [InlineData("{TIMESTAMP_MINUS_30M}", -30 * 60)]
+    [InlineData("{TIMESTAMP_PLUS_2H}", 2 * 3600)]
+    [InlineData("{TIMESTAMP_PLUS_0D}", 0)]
+    public void Offset_IsExactAgainstTimestampOfSameCall(string token, int expectedSeconds)
+    {
+        var parts = _engine.Resolve("{TIMESTAMP}|" + token, Ctx()).Split('|');
+        var baseValue = DateTime.ParseExact(parts[0], Format, CultureInfo.InvariantCulture);
+        var value = DateTime.ParseExact(parts[1], Format, CultureInfo.InvariantCulture);
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), value - baseValue);
+    }
+
+    /// <summary>
+    /// Codex blocker 1: under a non-Gregorian culture the relative stamps must use the same
+    /// calendar as {TIMESTAMP} and as the former fixed names did (current culture).
+    /// </summary>
+    [Fact]
+    public void ThaiCulture_RelativeStampUsesSameCalendarAsTimestamp()
+    {
+        var saved = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("th-TH");
+            var parts = _engine.Resolve("{TIMESTAMP}|{TIMESTAMP_PLUS_0D}|{TIMESTAMP_MINUS_1H}", Ctx()).Split('|');
+            Assert.Equal(parts[0], parts[1]);
+            // Same calendar year as {TIMESTAMP} (unless the hour crosses a year boundary).
+            Assert.Equal(parts[0].Substring(0, 4), parts[2].Substring(0, 4));
+            Assert.NotEqual(DateTime.UtcNow.Year.ToString(CultureInfo.InvariantCulture), parts[0].Substring(0, 4));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = saved;
+        }
+    }
+
+    [Fact]
+    public void NonAsciiDigit_IsNeitherKnownNorResolved()
+    {
+        const string token = "{TIMESTAMP_PLUS_٣D}";
+        Assert.False(PlaceholderEngine.IsKnownPlaceholder(token));
+        Assert.Equal(token, _engine.Resolve(token, Ctx()));
+    }
+
+    [Theory]
+    [InlineData("{x {TESTID}}")]
+    [InlineData("{{TESTID}}")]
+    public void IsKnownPlaceholder_RequiresTheWholeToken(string token)
+    {
+        Assert.False(PlaceholderEngine.IsKnownPlaceholder(token));
+    }
+
+    private static List<ValidationFinding> Unknown(TestCase tc) =>
+        new PackValidator().ValidateOne(tc).Findings.Where(f => f.Code == "PLACEHOLDER_UNKNOWN").ToList();
+
+    /// <summary>Codex blocker 2: two unnumbered steps each get their own finding.</summary>
+    [Fact]
+    public void TwoUnnumberedSteps_EachGetAFinding()
+    {
+        var tc = Tc(
+            Create(0, "c1", new Dictionary<string, object?> { ["lastname"] = "{CURRENT_USER}" }),
+            Create(0, "c2", new Dictionary<string, object?> { ["lastname"] = "{CURRENT_USER}" }));
+        var findings = Unknown(tc);
+        Assert.Equal(2, findings.Count);
+        Assert.Contains("step 1 in list order", findings[0].Message);
+        Assert.Contains("step 2 in list order", findings[1].Message);
+    }
+
+    [Theory]
+    [InlineData("{GENERATED:}")]
+    [InlineData("{ROW:}")]
+    [InlineData("{TIMESTAMP_MINUS_-1D}")]
+    [InlineData("{TIMESTAMP_MINUS_3 D}")]
+    [InlineData("{TIMESTAMP_PLUS_٣D}")]
+    public void EmptyArgumentsAndTimestampTypos_AreReported(string token)
+    {
+        var tc = Tc(Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = token }));
+        var finding = Assert.Single(Unknown(tc));
+        Assert.Contains(token, finding.Message);
+    }
+
+    [Fact]
+    public void NonResolutionSites_AreNotScanned()
+    {
+        var evaluate = new TestStep
+        {
+            StepNumber = 1, Action = "BrowserAction", Expression = "() => { const name = 'abc'; return {name}; }"
+        };
+        var expectEx = Create(2, "c1", new Dictionary<string, object?> { ["lastname"] = "x" });
+        expectEx.ExpectException = new ExpectExceptionSpec { MessageMatches = @"\p{L}+" };
+        var commented = new TestStep { StepNumber = 3, Action = "Wait", WaitSeconds = 1 };
+        commented.AdditionalData = new Dictionary<string, Newtonsoft.Json.Linq.JToken>
+        {
+            ["comment"] = "Example: {CURRENT_USER}"
+        };
+        Assert.Empty(Unknown(Tc(evaluate, expectEx, commented)));
+    }
+
+    [Fact]
+    public void LowercaseRecordPrefix_IsAcceptedInRecordRefOnly()
+    {
+        var update = new TestStep
+        {
+            StepNumber = 2, Action = "UpdateRecord", Entity = "contacts", RecordRef = "{record:c1}",
+            Fields = new Dictionary<string, object?> { ["description"] = "{record:c1}" }
+        };
+        var findings = Unknown(Tc(Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = "x" }), update));
+        var finding = Assert.Single(findings);
+        Assert.Equal(2, finding.StepNumber);
+    }
 }

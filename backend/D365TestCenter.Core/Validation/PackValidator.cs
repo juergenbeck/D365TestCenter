@@ -186,10 +186,29 @@ public sealed class PackValidator : IPackValidator
     }
 
     // Placeholder-shaped token: '{', a letter or underscore, word characters with '.' or ':'
-    // as separators, an optional [type=x] filter, '}'. A JSON object ('{"a":1}'), a GUID in
-    // braces or a format item ('{0}') does not start with a letter/underscore and is not matched.
+    // as separators (an empty argument after ':' or '.' included, so '{GENERATED:}' is seen),
+    // an optional [type=x] filter, '}'. A JSON object ('{"a":1}'), a GUID in braces or a
+    // format item ('{0}') does not start with a letter/underscore and is not matched.
     private static readonly Regex _placeholderToken = new(
-        @"\{[A-Za-z_]\w*(?:[.:]\w+)*(?:\[type=\w+\])?\}", RegexOptions.Compiled);
+        @"\{[A-Za-z_]\w*(?:[.:]\w*)*(?:\[type=\w+\])?\}", RegexOptions.Compiled);
+
+    // The reserved time stamp prefixes are checked up to the closing brace, so a typo with
+    // a sign or other character ('{TIMESTAMP_MINUS_-1D}') is reported, not skipped.
+    private static readonly Regex _reservedTimestampToken = new(
+        @"\{TIMESTAMP_(?:MINUS|PLUS)_[^{}""]*\}", RegexOptions.Compiled);
+
+    // recordRef also accepts the RECORD prefix case-insensitively (TestRunner, UpdateRecord).
+    private static readonly Regex _recordRefCaseInsensitive = new(
+        @"^\{RECORD:\w+\}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Step keys whose values the engine never runs through <see cref="PlaceholderEngine"/>:
+    /// inline documentation (same allowlist as STEP_KEY_UNKNOWN), a JavaScript expression for
+    /// BrowserAction evaluate, and the regular expression of expectException.messageMatches.
+    /// Braces there are JavaScript or regex syntax, not placeholders.
+    /// </summary>
+    private static readonly HashSet<string> _notResolvedKeys =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "expression", "messageMatches" };
 
     /// <summary>
     /// PLACEHOLDER_UNKNOWN: flags a placeholder-shaped token in a step that the
@@ -199,35 +218,68 @@ public sealed class PackValidator : IPackValidator
     /// is asked via <see cref="PlaceholderEngine.IsKnownPlaceholder"/>, so there is no second
     /// list to drift. Warning, not Error: tokens that an import script replaces before
     /// upload are legitimate in a raw pack, and the runtime does not abort on a literal either.
-    /// One finding per (token, step).
+    /// One finding per token and step; steps are told apart by their list position, so two
+    /// unnumbered steps (stepNumber 0) each get their own finding.
     /// </summary>
     private static void CheckUnknownPlaceholders(TestCase tc, ValidationReport report)
     {
-        var reported = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var step in tc.Steps)
+        for (var index = 0; index < tc.Steps.Count; index++)
         {
-            string json;
-            try { json = JsonConvert.SerializeObject(step); }
-            catch { json = ""; }
+            var step = tc.Steps[index];
+            JToken root;
+            try { root = JToken.FromObject(step); }
+            catch { continue; } // not reachable from a JSON pack; other rules see the step
 
-            foreach (Match m in _placeholderToken.Matches(json))
+            var reported = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (key, text) in ResolvableStrings(root, null))
             {
-                var token = m.Value;
-                if (PlaceholderEngine.IsKnownPlaceholder(token)) continue;
-                if (!reported.Add($"{token}|{step.StepNumber}")) continue;
-
-                report.Add(new ValidationFinding
+                var tokens = _placeholderToken.Matches(text).Cast<Match>()
+                    .Concat(_reservedTimestampToken.Matches(text).Cast<Match>())
+                    .Select(m => m.Value);
+                foreach (var token in tokens)
                 {
-                    TestId = tc.Id,
-                    StepNumber = step.StepNumber,
-                    Severity = ValidationSeverity.Warning,
-                    Code = "PLACEHOLDER_UNKNOWN",
-                    Message = $"Step uses '{token}', which the placeholder engine does not resolve. " +
-                              "It stays a literal at runtime.",
-                    Suggestion = "Fix the name (e.g. {TIMESTAMP_MINUS_<n><M|H|D>}, {alias.fields.x}, {GENERATED:x}), " +
-                                 "or ignore this warning if an import script replaces the token before upload."
-                });
+                    if (PlaceholderEngine.IsKnownPlaceholder(token)) continue;
+                    if (string.Equals(key, "recordRef", StringComparison.OrdinalIgnoreCase)
+                        && _recordRefCaseInsensitive.IsMatch(token)) continue;
+                    if (!reported.Add(token)) continue;
+
+                    var where = step.StepNumber > 0 ? "" : $" (step {index + 1} in list order, no stepNumber)";
+                    report.Add(new ValidationFinding
+                    {
+                        TestId = tc.Id,
+                        StepNumber = step.StepNumber,
+                        Severity = ValidationSeverity.Warning,
+                        Code = "PLACEHOLDER_UNKNOWN",
+                        Message = $"Step{where} uses '{token}', which the placeholder engine does not resolve. " +
+                                  "It stays a literal at runtime.",
+                        Suggestion = "Fix the name (e.g. {TIMESTAMP_MINUS_<n><M|H|D>}, {alias.fields.x}, {GENERATED:x}), " +
+                                     "or ignore this warning if an import script replaces the token before upload."
+                    });
+                }
             }
+        }
+    }
+
+    /// <summary>All string values of a serialized step with their property name, skipping
+    /// <see cref="_notResolvedKeys"/> and the inline-documentation keys.</summary>
+    private static IEnumerable<(string? Key, string Text)> ResolvableStrings(JToken token, string? key)
+    {
+        switch (token)
+        {
+            case JObject obj:
+                foreach (var prop in obj.Properties())
+                {
+                    if (_notResolvedKeys.Contains(prop.Name) || _stepKeyAnnotationAllowlist.Contains(prop.Name)) continue;
+                    foreach (var item in ResolvableStrings(prop.Value, prop.Name)) yield return item;
+                }
+                break;
+            case JArray arr:
+                foreach (var child in arr)
+                    foreach (var item in ResolvableStrings(child, key)) yield return item;
+                break;
+            case JValue val when val.Type == JTokenType.String:
+                yield return (key, (string)val!);
+                break;
         }
     }
 

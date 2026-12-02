@@ -27,7 +27,7 @@ public sealed class PlaceholderEngine
 
     // ADR-2026-12-02-1903: general relative time stamp, e.g. {TIMESTAMP_MINUS_3D}.
     private static readonly Regex RelativeTimestampPattern = new(
-        @"\{TIMESTAMP_(MINUS|PLUS)_(\d{1,4})([MHD])\}", RegexOptions.Compiled);
+        @"\{TIMESTAMP_(MINUS|PLUS)_([0-9]{1,4})([MHD])\}", RegexOptions.Compiled);
 
     /// <summary>
     /// Fixed-name placeholders that <see cref="Resolve"/> replaces literally. {CONTACT_ID} and
@@ -111,10 +111,13 @@ public sealed class PlaceholderEngine
         // same format as {TIMESTAMP}, anchored on the same 'now'. The former fixed names
         // (MINUS_30M, MINUS_1H..3H, MINUS_1D, PLUS_1H, PLUS_2H, PLUS_1D) are instances of this
         // rule and resolve to the same value (ADR-2026-12-02-1903). n is capped at four digits
-        // so a typo cannot overflow DateTime; longer numbers stay a literal.
+        // so a typo cannot overflow DateTime; longer numbers stay a literal. Formatted with the
+        // current culture exactly like {TIMESTAMP} and the former fixed names, so a non-Gregorian
+        // caller culture (e.g. th-TH) yields the same value as before; ASCII digits only, so
+        // IsKnownPlaceholder and int.Parse agree.
         result = RelativeTimestampPattern.Replace(result, m =>
             ApplyOffset(now, m.Groups[1].Value, int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), m.Groups[3].Value)
-                .ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
+                .ToString("yyyyMMdd_HHmmss_fff"));
 
         // Legacy-Aliase {CONTACT_ID} und {ACCOUNT_ID} für JS-Engine-Kompatibilität:
         // Erster registrierter Record vom entsprechenden Typ wird genutzt.
