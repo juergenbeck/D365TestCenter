@@ -929,6 +929,135 @@ public class PackValidatorTests
         Assert.Contains("'ghost'", finding.Message);
     }
 
+    // ── Record registry model (ADR-2026-12-02-2334, after Codex run 1 and the design question) ──
+
+    private static TestStep CreateStep(int n, string? alias) => new TestStep
+    {
+        StepNumber = n, Action = "CreateRecord", Entity = "accounts", Alias = alias,
+        Fields = new Dictionary<string, object?> { ["name"] = "x" }
+    };
+
+    private static TestStep DeleteStep(int n, string recordRef) => new TestStep
+    {
+        StepNumber = n, Action = "DeleteRecord", RecordRef = recordRef
+    };
+
+    private static List<ValidationFinding> AliasFindings(params TestStep[] steps) =>
+        new PackValidator().ValidateOne(TestCaseWith(steps)).Findings.Where(f => f.Code == "ALIAS_UNDEFINED").ToList();
+
+    [Fact]
+    public void RecordRegistry_HyphenatedAlias_UnwrappedVerbatim()
+    {
+        var missing = Assert.Single(AliasFindings(DeleteStep(1, "{record:ghost-1}")));
+        Assert.Contains("'ghost-1'", missing.Message);
+        Assert.Empty(AliasFindings(CreateStep(1, "acc-1"), DeleteStep(2, "{record:acc-1}")));
+    }
+
+    [Fact]
+    public void RecordRegistry_OutputAliasIsNoRecord()
+    {
+        var finding = Assert.Single(AliasFindings(
+            new TestStep { StepNumber = 1, Action = "ExecuteRequest", RequestName = "WhoAmI", OutputAlias = "result" },
+            DeleteStep(2, "{record:result}")));
+        Assert.Contains("'result'", finding.Message);
+    }
+
+    [Fact]
+    public void RecordRegistry_AliasFieldOfUpdateRegistersNothing()
+    {
+        var finding = Assert.Single(AliasFindings(
+            CreateStep(1, "acc"),
+            new TestStep { StepNumber = 2, Action = "UpdateRecord", RecordRef = "{record:acc}", Alias = "ghost",
+                Fields = new Dictionary<string, object?> { ["name"] = "y" } },
+            new TestStep { StepNumber = 3, Action = "RetrieveRecord", Alias = "{record:ghost}" }));
+        Assert.Equal(3, finding.StepNumber);
+    }
+
+    [Fact]
+    public void RecordRegistry_KeysAreNotTrimmed_ButCaseInsensitive()
+    {
+        Assert.Single(AliasFindings(CreateStep(1, "acc "), DeleteStep(2, "{record:acc}")));
+        Assert.Empty(AliasFindings(CreateStep(1, "acc "), DeleteStep(2, "{record:acc }")));
+        Assert.Empty(AliasFindings(CreateStep(1, "acc"), DeleteStep(2, "{record:Acc}")));
+    }
+
+    [Fact]
+    public void RecordRegistry_DefaultNamesOfTheRunner_AreDefined()
+    {
+        Assert.Empty(AliasFindings(CreateStep(1, null), DeleteStep(2, "{record:record_1}")));
+        Assert.Empty(AliasFindings(
+            new TestStep { StepNumber = 1, Action = "FindRecord", Entity = "accounts",
+                Filter = new List<FilterCondition> { new FilterCondition { Field = "name", Operator = "eq", Value = "x" } } },
+            DeleteStep(2, "{record:found_1}")));
+        Assert.Empty(AliasFindings(
+            new TestStep { StepNumber = 1, Action = "WaitForRecord", Entity = "accounts",
+                Filter = new List<FilterCondition> { new FilterCondition { Field = "name", Operator = "eq", Value = "x" } } },
+            DeleteStep(2, "{record:found_1}")));
+        Assert.Empty(AliasFindings(
+            new TestStep { StepNumber = 1, Action = "TrackRecord", Entity = "accounts",
+                RecordId = "3f2a1b4e-9c27-40d1-b9a2-0e5fa2c4a1d3" },
+            DeleteStep(2, "{record:tracked_1}")));
+    }
+
+    [Fact]
+    public void RecordRegistry_CreateExpectingFailure_RegistersNothing()
+    {
+        var withException = CreateStep(1, null);
+        withException.ExpectException = new ExpectExceptionSpec { MessageContains = "x" };
+        Assert.Single(AliasFindings(withException, DeleteStep(2, "{record:record_1}")));
+
+        var expectFailure = CreateStep(1, null);
+        expectFailure.ExpectFailure = true;
+        Assert.Single(AliasFindings(expectFailure, DeleteStep(2, "{record:record_1}")));
+
+        var expectSuccess = CreateStep(1, null);
+        expectSuccess.ExpectFailure = false;
+        Assert.Empty(AliasFindings(expectSuccess, DeleteStep(2, "{record:record_1}")));
+    }
+
+    [Fact]
+    public void RecordRegistry_TwoUnnumberedSteps_EachReported()
+    {
+        var findings = AliasFindings(DeleteStep(0, "{record:ghost}"),
+            new TestStep { StepNumber = 0, Action = "RetrieveRecord", Alias = "{record:ghost}" });
+        Assert.Equal(2, findings.Count);
+        Assert.Contains(findings, f => f.Message.Contains("step 1 in list order"));
+        Assert.Contains(findings, f => f.Message.Contains("step 2 in list order"));
+    }
+
+    [Fact]
+    public void RecordRegistry_VirtualRecordOfEnvironmentVariable_OnlyForAssertRecord()
+    {
+        var env = new TestStep { StepNumber = 1, Action = "RetrieveEnvironmentVariable", Alias = "env",
+            SchemaName = "contoso_x" };
+        Assert.Empty(AliasFindings(env, new TestStep { StepNumber = 2, Action = "Assert", Target = "Record",
+            RecordRef = "{record:env}", Field = "value", Operator = "Equals", Value = "theDefault" }));
+        var finding = Assert.Single(AliasFindings(env,
+            new TestStep { StepNumber = 2, Action = "RetrieveRecord", Alias = "{record:env}" }));
+        Assert.Contains("'env'", finding.Message);
+    }
+
+    [Fact]
+    public void RecordRegistry_OnlyThePickedPropertyLeavesTheGeneralScan()
+    {
+        // recordRef resolves against the registry (record_1 is the runner's default name). The same
+        // text under 'fields' stays with the unchanged general check, which knows only explicit
+        // aliases and therefore still reports it there (its own imprecision, out of scope here).
+        var finding = Assert.Single(AliasFindings(CreateStep(1, null),
+            new TestStep { StepNumber = 2, Action = "UpdateRecord", RecordRef = "{RECORD:record_1}",
+                Fields = new Dictionary<string, object?> { ["description"] = "{RECORD:record_1}" } }));
+        Assert.Contains("references alias 'record_1'", finding.Message);
+    }
+
+    [Fact]
+    public void RecordRegistry_SuggestionNamesRegisteringActions_NotOutputAlias()
+    {
+        var finding = Assert.Single(AliasFindings(DeleteStep(1, "{record:ghost}")));
+        foreach (var action in new[] { "CreateRecord", "FindRecord", "WaitForRecord", "TrackRecord" })
+            Assert.Contains(action, finding.Suggestion);
+        Assert.DoesNotContain("'outputAlias' on", finding.Suggestion);
+    }
+
     // ════════════════════════════════════════════════════════════════
     //  ENTITY_UNKNOWN / FIELD_UNKNOWN (OE-8 Phase 2 metadata-aware, Backlog J)
     // ════════════════════════════════════════════════════════════════

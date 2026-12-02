@@ -197,10 +197,20 @@ public sealed class PackValidator : IPackValidator
     private static readonly Regex _reservedTimestampToken = new(
         @"\{TIMESTAMP_(?:MINUS|PLUS)_[^{}""]*\}", RegexOptions.Compiled);
 
-    // The step-level recordRef/alias also accept the RECORD prefix case-insensitively
-    // (TestRunner, UpdateRecord: alias = recordRef ?? alias, StartsWith OrdinalIgnoreCase).
-    private static readonly Regex _recordRefCaseInsensitive = new(
-        @"^\{RECORD:(\w+)\}\z", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    /// <summary>
+    /// The record key the runner looks up for a step-level reference, unwrapped exactly as the
+    /// runner does it (TestRunner/AssertionEngine: StartsWith "{RECORD:" OrdinalIgnoreCase and
+    /// EndsWith "}", inner text taken verbatim, so 'ghost-1' or 'acc ' stay as they are), or null
+    /// if the value is not such a wrapper.
+    /// </summary>
+    private static string? UnwrapRecordReference(string? value)
+    {
+        const string prefix = "{RECORD:";
+        if (value == null || !value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            || !value.EndsWith("}", StringComparison.Ordinal))
+            return null;
+        return value.Substring(prefix.Length, value.Length - prefix.Length - 1);
+    }
 
     /// <summary>
     /// Step-level keys whose values the engine never runs through <see cref="PlaceholderEngine"/>:
@@ -213,19 +223,19 @@ public sealed class PackValidator : IPackValidator
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "expression" };
 
     /// <summary>
-    /// True where the runner itself unwraps a case-insensitive RECORD prefix from the whole value
-    /// of the reference it picks (TestRunner, StartsWith "{RECORD:" OrdinalIgnoreCase): UpdateRecord,
+    /// True where the runner itself unwraps a RECORD prefix of any case from the whole value of the
+    /// reference it picks (<see cref="UnwrapRecordReference"/>); the whole value is then a record
+    /// lookup, not a placeholder, whatever its inner text (ADR-2026-12-02-2334): UpdateRecord,
     /// DeleteRecord and WaitForFieldValue use recordRef ?? alias, RetrieveRecord uses
     /// alias ?? recordRef ('??' keeps an empty string), and an Assert with target Record uses
     /// recordRef (AssertionEngine). Everywhere else the token goes through the
     /// case-sensitive PlaceholderEngine and stays a literal.
     /// </summary>
-    private static bool RunnerUnwrapsRecordPrefix(TestStep step, string path, string text, string token)
+    private static bool RunnerUnwrapsRecordPrefix(TestStep step, string path, string text)
     {
-        if (!string.Equals(text, token, StringComparison.Ordinal) || !_recordRefCaseInsensitive.IsMatch(token))
-            return false;
         var picked = RunnerPickedRecordReferencePath(step);
-        return picked != null && string.Equals(path, picked, StringComparison.Ordinal);
+        return picked != null && string.Equals(path, picked, StringComparison.Ordinal)
+            && UnwrapRecordReference(text) != null;
     }
 
     /// <summary>
@@ -289,7 +299,7 @@ public sealed class PackValidator : IPackValidator
                 foreach (var token in tokens)
                 {
                     if (PlaceholderEngine.IsKnownPlaceholder(token)) continue;
-                    if (RunnerUnwrapsRecordPrefix(step, path, text, token)) continue;
+                    if (RunnerUnwrapsRecordPrefix(step, path, text)) continue;
                     if (!reported.Add(token)) continue;
 
                     var where = step.StepNumber > 0 ? "" : $" (step {index + 1} in list order, no stepNumber)";
@@ -405,10 +415,22 @@ public sealed class PackValidator : IPackValidator
     /// placeholder stays an unresolved literal at runtime (usually a typo, e.g.
     /// '{con.id}' when the alias was 'contact').
     ///
+    /// The reference the runner itself unwraps (<see cref="RunnerPickedRecordReferencePath"/>,
+    /// '{RECORD:x}' in any case) is a record lookup in TestContext.Records, not a placeholder.
+    /// It is checked against a model of that registry instead (ADR-2026-12-02-2334): keys only
+    /// where the runner calls RegisterRecord, with its default names, compared like the runner
+    /// (OrdinalIgnoreCase, untrimmed). 'outputAlias' and the alias field of other actions do not
+    /// register a record. An Assert with target Record also reads FoundRecords, where
+    /// RetrieveEnvironmentVariable puts a virtual record. Only that property is taken out of the
+    /// general text scan; the same text elsewhere in the step stays checked as before.
+    ///
     /// Conservative by design: aliases can also flow cross-test via 'sharedContext'
     /// or 'dependsOn', which a single-test static pass cannot resolve. A test that
     /// uses either is skipped so the rule never false-positives on a shared alias.
-    /// Severity Warning, so a residual false positive never aborts a run.
+    /// A step skipped by a condition or failing with onError "continue" still counts as
+    /// registering ("possibly registered"). Severity Warning, so a residual false positive
+    /// never aborts a run. Findings are deduplicated per step position, so two unnumbered
+    /// steps each get their own.
     /// </summary>
     private static void CheckAliasSymbolTable(TestCase tc, ValidationReport report)
     {
@@ -416,20 +438,32 @@ public sealed class PackValidator : IPackValidator
         if (tc.DependsOn != null && tc.DependsOn.Count > 0) return;
 
         var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var recordKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var virtualRecordKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var step in tc.Steps)
+        for (var index = 0; index < tc.Steps.Count; index++)
         {
+            var step = tc.Steps[index];
+            var where = step.StepNumber > 0 ? "" : $" (step {index + 1} in list order, no stepNumber)";
+            var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var pickedPath = RunnerPickedRecordReferencePath(step);
+            var recordKey = UnwrapRecordReference(RunnerPickedRecordReferenceValue(step));
+
             string json;
-            try { json = JsonConvert.SerializeObject(step); }
+            try
+            {
+                var obj = JObject.FromObject(step);
+                if (recordKey != null && pickedPath != null) obj.Remove(pickedPath);
+                json = obj.ToString(Formatting.None);
+            }
             catch { json = ""; }
 
-            foreach (var (alias, kind) in ExtractAliasReferences(json).Concat(RunnerUnwrappedRecordReference(step)))
+            foreach (var (alias, kind) in ExtractAliasReferences(json))
             {
                 if (defined.Contains(alias)) continue;
-                // Dedup per (alias, step) so a reference used twice in one step
-                // produces one finding.
-                if (!reported.Add($"{alias}|{step.StepNumber}|{kind}")) continue;
+                // One finding per (alias, kind) and step position.
+                if (!reported.Add($"{alias}|{kind}")) continue;
 
                 report.Add(new ValidationFinding
                 {
@@ -437,32 +471,77 @@ public sealed class PackValidator : IPackValidator
                     StepNumber = step.StepNumber,
                     Severity = ValidationSeverity.Warning,
                     Code = "ALIAS_UNDEFINED",
-                    Message = $"Step references alias '{alias}' via {kind}, but no earlier step defines " +
+                    Message = $"Step{where} references alias '{alias}' via {kind}, but no earlier step defines " +
                               "it via 'alias' or 'outputAlias'. The placeholder stays unresolved at runtime.",
                     Suggestion = "Define the alias on a prior CreateRecord/RetrieveRecord/FindRecord step " +
                                  "(or 'outputAlias' on an ExecuteRequest), or fix a typo in the reference."
                 });
             }
 
-            // Aliases this step registers become visible to LATER steps only.
+            if (recordKey != null && !IsRegisteredForConsumer(step, recordKey, recordKeys, virtualRecordKeys))
+            {
+                report.Add(new ValidationFinding
+                {
+                    TestId = tc.Id,
+                    StepNumber = step.StepNumber,
+                    Severity = ValidationSeverity.Warning,
+                    Code = "ALIAS_UNDEFINED",
+                    Message = $"Step{where} looks up record '{recordKey}' via {{RECORD:alias}} in '{pickedPath}', " +
+                              "but no earlier step registers a record under that name. The runner fails on the lookup.",
+                    Suggestion = "Register the record on an earlier CreateRecord, FindRecord, WaitForRecord or " +
+                                 "TrackRecord step (its 'alias', or the default name record_<n>, found_<n>, tracked_<n>). " +
+                                 "An ExecuteRequest output and RetrieveRecord do not register records. " +
+                                 "Or fix a typo in the reference."
+                });
+            }
+
+            // What this step registers becomes visible to LATER steps only.
             if (!string.IsNullOrWhiteSpace(step.Alias)) defined.Add(step.Alias!.Trim());
             if (!string.IsNullOrWhiteSpace(step.OutputAlias)) defined.Add(step.OutputAlias!.Trim());
+            var registered = RunnerRegisteredRecordKey(step);
+            if (registered != null) recordKeys.Add(registered);
+            if (string.Equals(step.Action, "RetrieveEnvironmentVariable", StringComparison.OrdinalIgnoreCase)
+                && step.Alias != null)
+                virtualRecordKeys.Add(step.Alias);
         }
     }
 
     /// <summary>
-    /// {record:x} with the RECORD prefix in any case, as the whole value of the reference the
-    /// runner picks (<see cref="RunnerPickedRecordReferencePath"/>): the runner unwraps it itself and
-    /// looks up alias x, so x is an alias reference there even though the case-sensitive
-    /// PlaceholderEngine pattern above does not see a lowercase prefix (ADR-2026-12-02-2334).
-    /// Same kind as the uppercase form, so the per-step dedup reports it once.
+    /// The key under which the runner calls TestContext.RegisterRecord for this step, or null:
+    /// CreateRecord alias ?? record_&lt;stepNumber&gt; (not with expectFailure true or an
+    /// expectException, whose sandbox path registers nothing), FindRecord/WaitForRecord
+    /// alias ?? found_&lt;stepNumber&gt;, TrackRecord alias ?? tracked_&lt;stepNumber&gt;
+    /// (TestRunner.StepCreateGenericRecord, StepWaitForRecord, StepTrackRecord).
     /// </summary>
-    private static IEnumerable<(string Alias, string Kind)> RunnerUnwrappedRecordReference(TestStep step)
+    private static string? RunnerRegisteredRecordKey(TestStep step)
     {
-        var value = RunnerPickedRecordReferenceValue(step);
-        if (value == null) yield break;
-        var m = _recordRefCaseInsensitive.Match(value);
-        if (m.Success) yield return (m.Groups[1].Value, "{RECORD:alias}");
+        var action = step.Action ?? "";
+        if (action.Equals("CreateRecord", StringComparison.OrdinalIgnoreCase))
+            return (step.ExpectFailure ?? false) || step.ExpectException != null
+                ? null
+                : step.Alias ?? $"record_{step.StepNumber}";
+        if (action.Equals("FindRecord", StringComparison.OrdinalIgnoreCase)
+            || action.Equals("WaitForRecord", StringComparison.OrdinalIgnoreCase))
+            return step.Alias ?? $"found_{step.StepNumber}";
+        if (action.Equals("TrackRecord", StringComparison.OrdinalIgnoreCase))
+            return step.Alias ?? $"tracked_{step.StepNumber}";
+        return null;
+    }
+
+    /// <summary>
+    /// Whether the unwrapped key resolves for this consumer. An Assert with target Record reads
+    /// FoundRecords first (AssertionEngine), so a virtual record from RetrieveEnvironmentVariable
+    /// counts there; an empty key never resolves for it (AssertionEngine rejects an empty
+    /// recordRef). All other consumers look up TestContext.Records only.
+    /// </summary>
+    private static bool IsRegisteredForConsumer(
+        TestStep step, string key, HashSet<string> recordKeys, HashSet<string> virtualRecordKeys)
+    {
+        var isAssertRecord = string.Equals(step.Action, "Assert", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(step.Target, "Record", StringComparison.OrdinalIgnoreCase);
+        if (isAssertRecord)
+            return key.Length > 0 && (recordKeys.Contains(key) || virtualRecordKeys.Contains(key));
+        return recordKeys.Contains(key);
     }
 
     private static IEnumerable<(string Alias, string Kind)> ExtractAliasReferences(string json)
