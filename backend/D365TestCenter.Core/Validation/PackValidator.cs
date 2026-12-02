@@ -201,14 +201,19 @@ public sealed class PackValidator : IPackValidator
     /// The record key the runner looks up for a step-level reference, unwrapped exactly as the
     /// runner does it (TestRunner/AssertionEngine: StartsWith "{RECORD:" OrdinalIgnoreCase and
     /// EndsWith "}", inner text taken verbatim, so 'ghost-1' or 'acc ' stay as they are), or null
-    /// if the value is not such a wrapper.
+    /// if the value is not such a wrapper. The closing brace is tested with the same
+    /// culture-sensitive EndsWith(string) the runner uses: an ignorable character after it
+    /// (U+00AD, U+FEFF) still counts as a wrapper there, and the runner then cuts that character
+    /// instead of the brace, so the key it looks up ends in '}' (Codex run 2).
     /// </summary>
     private static string? UnwrapRecordReference(string? value)
     {
         const string prefix = "{RECORD:";
+#pragma warning disable CA1310 // mirror the runner's culture-sensitive comparison on purpose
         if (value == null || !value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-            || !value.EndsWith("}", StringComparison.Ordinal))
+            || !value.EndsWith("}"))
             return null;
+#pragma warning restore CA1310
         return value.Substring(prefix.Length, value.Length - prefix.Length - 1);
     }
 
@@ -478,7 +483,20 @@ public sealed class PackValidator : IPackValidator
                 });
             }
 
-            if (recordKey != null && !IsRegisteredForConsumer(step, recordKey, recordKeys, virtualRecordKeys))
+            if (recordKey != null && recordKey.Length == 0 && IsAssertRecord(step))
+            {
+                report.Add(new ValidationFinding
+                {
+                    TestId = tc.Id,
+                    StepNumber = step.StepNumber,
+                    Severity = ValidationSeverity.Warning,
+                    Code = "ALIAS_UNDEFINED",
+                    Message = $"Step{where} has recordRef '{step.RecordRef}', which unwraps to an empty reference. " +
+                              "An Assert with target Record rejects an empty recordRef before any lookup.",
+                    Suggestion = "Reference a non-empty alias, e.g. {RECORD:acc}."
+                });
+            }
+            else if (recordKey != null && !IsRegisteredForConsumer(step, recordKey, recordKeys, virtualRecordKeys))
             {
                 report.Add(new ValidationFinding
                 {
@@ -529,19 +547,32 @@ public sealed class PackValidator : IPackValidator
     }
 
     /// <summary>
-    /// Whether the unwrapped key resolves for this consumer. An Assert with target Record reads
-    /// FoundRecords first (AssertionEngine), so a virtual record from RetrieveEnvironmentVariable
-    /// counts there; an empty key never resolves for it (AssertionEngine rejects an empty
-    /// recordRef). All other consumers look up TestContext.Records only.
+    /// Attributes of the virtual record RetrieveEnvironmentVariable puts into FoundRecords
+    /// (TestRunner.StepRetrieveEnvironmentVariable). Entity attribute keys compare ordinally.
+    /// </summary>
+    private static readonly HashSet<string> _virtualEnvironmentVariableFields =
+        new HashSet<string>(StringComparer.Ordinal) { "value", "schemaname", "resolvedsource" };
+
+    private static bool IsAssertRecord(TestStep step) =>
+        string.Equals(step.Action, "Assert", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(step.Target, "Record", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether the unwrapped key resolves for this consumer. All consumers look up
+    /// TestContext.Records, except that an Assert with target Record reads FoundRecords first
+    /// (AssertionEngine): a virtual record from RetrieveEnvironmentVariable serves it directly
+    /// if the asserted field is one of the virtual attributes; for any other field the engine
+    /// re-reads the record and needs the entity, from 'entity' on the step or from
+    /// TestContext.Records (Codex run 2).
     /// </summary>
     private static bool IsRegisteredForConsumer(
         TestStep step, string key, HashSet<string> recordKeys, HashSet<string> virtualRecordKeys)
     {
-        var isAssertRecord = string.Equals(step.Action, "Assert", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(step.Target, "Record", StringComparison.OrdinalIgnoreCase);
-        if (isAssertRecord)
-            return key.Length > 0 && (recordKeys.Contains(key) || virtualRecordKeys.Contains(key));
-        return recordKeys.Contains(key);
+        if (recordKeys.Contains(key)) return true;
+        return IsAssertRecord(step)
+            && virtualRecordKeys.Contains(key)
+            && (step.Entity != null
+                || (step.Field != null && _virtualEnvironmentVariableFields.Contains(step.Field)));
     }
 
     private static IEnumerable<(string Alias, string Kind)> ExtractAliasReferences(string json)

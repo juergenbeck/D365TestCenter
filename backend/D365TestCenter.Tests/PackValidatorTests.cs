@@ -1035,6 +1035,42 @@ public class PackValidatorTests
         var finding = Assert.Single(AliasFindings(env,
             new TestStep { StepNumber = 2, Action = "RetrieveRecord", Alias = "{record:env}" }));
         Assert.Contains("'env'", finding.Message);
+
+        // Any other field makes the AssertionEngine re-read the record; without 'entity' it needs
+        // the name from TestContext.Records, which the virtual record never entered (Codex run 2).
+        Assert.Single(AliasFindings(env, new TestStep { StepNumber = 2, Action = "Assert", Target = "Record",
+            RecordRef = "{record:env}", Field = "createdon", Operator = "IsNotNull" }));
+        Assert.Empty(AliasFindings(env, new TestStep { StepNumber = 2, Action = "Assert", Target = "Record",
+            RecordRef = "{record:env}", Entity = "environmentvariablevalue", Field = "createdon", Operator = "IsNotNull" }));
+    }
+
+    [Fact]
+    public void RecordRegistry_IgnorableCharacterAfterTheBrace_UnwrappedLikeTheRunner()
+    {
+        // The runner tests the closing brace with the culture-sensitive EndsWith("}") and then cuts
+        // the last character; with a soft hyphen behind the brace it looks up 'acc}' (Codex run 2).
+        // Whether the current culture ignores U+00AD is environment-dependent, so the expectation
+        // follows that same call.
+        var value = "{RECORD:acc}­";
+#pragma warning disable CA1310
+        var runnerUnwraps = value.EndsWith("}");
+#pragma warning restore CA1310
+        var findings = AliasFindings(CreateStep(1, "acc"), DeleteStep(2, value));
+        if (runnerUnwraps)
+            Assert.Contains("'acc}'", Assert.Single(findings).Message);
+        else
+            Assert.Empty(findings);
+        Assert.Empty(AliasFindings(CreateStep(1, "acc"), DeleteStep(2, "{RECORD:acc}")));
+    }
+
+    [Fact]
+    public void RecordRegistry_EmptyAssertReference_NamesTheRealCause()
+    {
+        var finding = Assert.Single(AliasFindings(CreateStep(1, ""), new TestStep { StepNumber = 2,
+            Action = "Assert", Target = "Record", RecordRef = "{record:}", Field = "name", Operator = "Equals", Value = "x" }));
+        Assert.Contains("empty reference", finding.Message);
+        Assert.DoesNotContain("CreateRecord", finding.Suggestion);
+        Assert.Empty(AliasFindings(CreateStep(1, ""), DeleteStep(2, "{record:}")));
     }
 
     [Fact]
