@@ -213,19 +213,27 @@ public sealed class PackValidator : IPackValidator
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "expression" };
 
     /// <summary>
-    /// True where the runner itself unwraps a case-insensitive RECORD prefix: the whole value of
-    /// the step-level 'recordRef', or of the step-level 'alias' of an UpdateRecord without
-    /// 'recordRef' (TestRunner, UpdateRecord: alias = recordRef ?? alias). Everywhere else the
-    /// prefix goes through the case-sensitive PlaceholderEngine.
+    /// True where the runner itself unwraps a case-insensitive RECORD prefix from the whole value
+    /// of the reference it picks (TestRunner, StartsWith "{RECORD:" OrdinalIgnoreCase): UpdateRecord,
+    /// DeleteRecord and WaitForFieldValue use recordRef ?? alias, RetrieveRecord uses
+    /// alias ?? recordRef ('??' keeps an empty string). Everywhere else the token goes through the
+    /// case-sensitive PlaceholderEngine and stays a literal.
     /// </summary>
     private static bool RunnerUnwrapsRecordPrefix(TestStep step, string path, string text, string token)
     {
         if (!string.Equals(text, token, StringComparison.Ordinal) || !_recordRefCaseInsensitive.IsMatch(token))
             return false;
-        if (string.Equals(path, "recordRef", StringComparison.Ordinal)) return true;
-        return string.Equals(path, "alias", StringComparison.Ordinal)
-            && string.Equals(step.Action, "UpdateRecord", StringComparison.OrdinalIgnoreCase)
-            && string.IsNullOrEmpty(step.RecordRef);
+        var action = step.Action ?? "";
+        string? picked;
+        if (action.Equals("UpdateRecord", StringComparison.OrdinalIgnoreCase)
+            || action.Equals("DeleteRecord", StringComparison.OrdinalIgnoreCase)
+            || action.Equals("WaitForFieldValue", StringComparison.OrdinalIgnoreCase))
+            picked = step.RecordRef != null ? "recordRef" : "alias";
+        else if (action.Equals("RetrieveRecord", StringComparison.OrdinalIgnoreCase))
+            picked = step.Alias != null ? "alias" : "recordRef";
+        else
+            picked = null;
+        return picked != null && string.Equals(path, picked, StringComparison.Ordinal);
     }
 
     /// <summary>

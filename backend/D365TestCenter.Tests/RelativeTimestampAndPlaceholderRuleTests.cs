@@ -399,4 +399,23 @@ public class RelativeTimestampAndPlaceholderRuleTests
         };
         Assert.Single(Unknown(Tc(create, embedded)));
     }
+
+    /// <summary>Codex follow-up 2: mirror exactly the four runner actions that unwrap the prefix.</summary>
+    [Theory]
+    [InlineData("UpdateRecord", null, "{record:c1}", 0)]
+    [InlineData("DeleteRecord", null, "{record:c1}", 0)]
+    [InlineData("WaitForFieldValue", null, "{record:c1}", 0)]
+    [InlineData("RetrieveRecord", null, "{record:c1}", 0)]
+    [InlineData("RetrieveRecord", "{record:c1}", null, 0)]
+    [InlineData("UpdateRecord", "{record:c1}", null, 0)]
+    [InlineData("UpdateRecord", "", "{record:c1}", 1)]
+    [InlineData("RetrieveRecord", "{record:c1}", "", 1)]
+    [InlineData("WaitForAsyncCompletion", null, "{record:c1}", 1)]
+    [InlineData("Assert", "{record:c1}", null, 1)]
+    public void LowercaseRecordPrefix_FollowsTheRunnerReferencePick(string action, string? recordRef, string? alias, int expected)
+    {
+        var create = Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = "x" });
+        var step = new TestStep { StepNumber = 2, Action = action, RecordRef = recordRef, Alias = alias };
+        Assert.Equal(expected, Unknown(Tc(create, step)).Count);
+    }
 }
