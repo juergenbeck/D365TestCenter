@@ -376,4 +376,27 @@ public class RelativeTimestampAndPlaceholderRuleTests
         var finding = Assert.Single(Unknown(Tc(Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = "x" }), exec)));
         Assert.Equal(2, finding.StepNumber);
     }
+
+    /// <summary>Codex follow-up question: the alias exception holds only where the runner unwraps it.</summary>
+    [Fact]
+    public void LowercaseRecordInAlias_IsAcceptedOnlyForUpdateRecordWithoutRecordRef()
+    {
+        var create = Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = "x" });
+        var update = new TestStep
+        {
+            StepNumber = 2, Action = "UpdateRecord", Entity = "contacts", Alias = "{record:c1}",
+            Fields = new Dictionary<string, object?> { ["lastname"] = "y" }
+        };
+        Assert.Empty(Unknown(Tc(create, update)));
+
+        var wait = new TestStep { StepNumber = 2, Action = "WaitForAsyncCompletion", Alias = "{record:c1}" };
+        Assert.Single(Unknown(Tc(create, wait)));
+
+        var embedded = new TestStep
+        {
+            StepNumber = 2, Action = "UpdateRecord", Entity = "contacts", RecordRef = "x{record:c1}",
+            Fields = new Dictionary<string, object?> { ["lastname"] = "y" }
+        };
+        Assert.Single(Unknown(Tc(create, embedded)));
+    }
 }

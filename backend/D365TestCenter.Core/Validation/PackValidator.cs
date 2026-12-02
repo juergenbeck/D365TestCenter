@@ -212,8 +212,21 @@ public sealed class PackValidator : IPackValidator
     private static readonly HashSet<string> _notResolvedStepKeys =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "expression" };
 
-    private static readonly HashSet<string> _caseInsensitiveRecordStepKeys =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "recordRef", "alias" };
+    /// <summary>
+    /// True where the runner itself unwraps a case-insensitive RECORD prefix: the whole value of
+    /// the step-level 'recordRef', or of the step-level 'alias' of an UpdateRecord without
+    /// 'recordRef' (TestRunner, UpdateRecord: alias = recordRef ?? alias). Everywhere else the
+    /// prefix goes through the case-sensitive PlaceholderEngine.
+    /// </summary>
+    private static bool RunnerUnwrapsRecordPrefix(TestStep step, string path, string text, string token)
+    {
+        if (!string.Equals(text, token, StringComparison.Ordinal) || !_recordRefCaseInsensitive.IsMatch(token))
+            return false;
+        if (string.Equals(path, "recordRef", StringComparison.Ordinal)) return true;
+        return string.Equals(path, "alias", StringComparison.Ordinal)
+            && string.Equals(step.Action, "UpdateRecord", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrEmpty(step.RecordRef);
+    }
 
     /// <summary>
     /// PLACEHOLDER_UNKNOWN: flags a placeholder-shaped token in a step that the
@@ -244,8 +257,7 @@ public sealed class PackValidator : IPackValidator
                 foreach (var token in tokens)
                 {
                     if (PlaceholderEngine.IsKnownPlaceholder(token)) continue;
-                    if (_caseInsensitiveRecordStepKeys.Contains(path)
-                        && _recordRefCaseInsensitive.IsMatch(token)) continue;
+                    if (RunnerUnwrapsRecordPrefix(step, path, text, token)) continue;
                     if (!reported.Add(token)) continue;
 
                     var where = step.StepNumber > 0 ? "" : $" (step {index + 1} in list order, no stepNumber)";
