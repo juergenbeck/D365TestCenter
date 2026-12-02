@@ -216,7 +216,8 @@ public sealed class PackValidator : IPackValidator
     /// True where the runner itself unwraps a case-insensitive RECORD prefix from the whole value
     /// of the reference it picks (TestRunner, StartsWith "{RECORD:" OrdinalIgnoreCase): UpdateRecord,
     /// DeleteRecord and WaitForFieldValue use recordRef ?? alias, RetrieveRecord uses
-    /// alias ?? recordRef ('??' keeps an empty string). Everywhere else the token goes through the
+    /// alias ?? recordRef ('??' keeps an empty string), and an Assert with target Record uses
+    /// recordRef (AssertionEngine). Everywhere else the token goes through the
     /// case-sensitive PlaceholderEngine and stays a literal.
     /// </summary>
     private static bool RunnerUnwrapsRecordPrefix(TestStep step, string path, string text, string token)
@@ -231,6 +232,9 @@ public sealed class PackValidator : IPackValidator
             picked = step.RecordRef != null ? "recordRef" : "alias";
         else if (action.Equals("RetrieveRecord", StringComparison.OrdinalIgnoreCase))
             picked = step.Alias != null ? "alias" : "recordRef";
+        else if (action.Equals("Assert", StringComparison.OrdinalIgnoreCase)
+                 && string.Equals(step.Target, "Record", StringComparison.OrdinalIgnoreCase))
+            picked = "recordRef";
         else
             picked = null;
         return picked != null && string.Equals(path, picked, StringComparison.Ordinal);

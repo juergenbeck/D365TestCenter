@@ -418,4 +418,20 @@ public class RelativeTimestampAndPlaceholderRuleTests
         var step = new TestStep { StepNumber = 2, Action = action, RecordRef = recordRef, Alias = alias };
         Assert.Equal(expected, Unknown(Tc(create, step)).Count);
     }
+
+    /// <summary>Codex follow-up 3: Assert with target Record unwraps recordRef (AssertionEngine).</summary>
+    [Theory]
+    [InlineData("Record", 0)]
+    [InlineData("record", 0)]
+    [InlineData("Query", 1)]
+    public void LowercaseRecordPrefix_InAssertRecordRef_FollowsTheTarget(string target, int expected)
+    {
+        var create = Create(1, "c1", new Dictionary<string, object?> { ["lastname"] = "x" });
+        var assert = new TestStep
+        {
+            StepNumber = 2, Action = "Assert", Target = target, RecordRef = "{record:c1}",
+            Field = "lastname", Operator = "Equals", Value = "x"
+        };
+        Assert.Equal(expected, Unknown(Tc(create, assert)).Count);
+    }
 }
