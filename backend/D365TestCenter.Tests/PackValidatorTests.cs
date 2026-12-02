@@ -1073,6 +1073,27 @@ public class PackValidatorTests
         Assert.Empty(AliasFindings(CreateStep(1, ""), DeleteStep(2, "{record:}")));
     }
 
+    [Theory]
+    [InlineData("sharedContext")]
+    [InlineData("dependsOn")]
+    public void RecordRegistry_EmptyAssertReference_ReportedEvenAcrossTests(string link)
+    {
+        // Codex run 3: cross-test links switch the alias checks off, but an empty unwrapped Assert
+        // reference fails in the AssertionEngine whatever any other test registered.
+        TestCase Linked(string recordRef) => new TestCase
+        {
+            Id = "TC-X", Title = "linked",
+            SharedContext = link == "sharedContext" ? "grp1" : null,
+            DependsOn = link == "dependsOn" ? new List<string> { "TC-OTHER" } : null,
+            Steps = new List<TestStep> { new TestStep { StepNumber = 1, Action = "Assert", Target = "Record",
+                RecordRef = recordRef, Field = "name", Operator = "Equals", Value = "x" } }
+        };
+        var finding = AssertSingle(new PackValidator().ValidateOne(Linked("{record:}")), "ALIAS_UNDEFINED");
+        Assert.Contains("empty reference", finding.Message);
+        Assert.DoesNotContain(new PackValidator().ValidateOne(Linked("{record:external}")).Findings,
+            f => f.Code == "ALIAS_UNDEFINED");
+    }
+
     [Fact]
     public void RecordRegistry_OnlyThePickedPropertyLeavesTheGeneralScan()
     {

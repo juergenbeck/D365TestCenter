@@ -431,7 +431,8 @@ public sealed class PackValidator : IPackValidator
     ///
     /// Conservative by design: aliases can also flow cross-test via 'sharedContext'
     /// or 'dependsOn', which a single-test static pass cannot resolve. A test that
-    /// uses either is skipped so the rule never false-positives on a shared alias.
+    /// uses either skips the alias checks so the rule never false-positives on a shared
+    /// alias; only an empty unwrapped Assert reference is still reported there.
     /// A step skipped by a condition or failing with onError "continue" still counts as
     /// registering ("possibly registered"). Severity Warning, so a residual false positive
     /// never aborts a run. Findings are deduplicated per step position, so two unnumbered
@@ -439,8 +440,10 @@ public sealed class PackValidator : IPackValidator
     /// </summary>
     private static void CheckAliasSymbolTable(TestCase tc, ValidationReport report)
     {
-        if (!string.IsNullOrWhiteSpace(tc.SharedContext)) return;
-        if (tc.DependsOn != null && tc.DependsOn.Count > 0) return;
+        // Aliases may flow in from another test: then no symbol check, but an empty unwrapped
+        // Assert reference fails regardless of any registry (Codex run 3).
+        var crossTest = !string.IsNullOrWhiteSpace(tc.SharedContext)
+            || (tc.DependsOn != null && tc.DependsOn.Count > 0);
 
         var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var recordKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -464,7 +467,7 @@ public sealed class PackValidator : IPackValidator
             }
             catch { json = ""; }
 
-            foreach (var (alias, kind) in ExtractAliasReferences(json))
+            foreach (var (alias, kind) in crossTest ? Enumerable.Empty<(string, string)>() : ExtractAliasReferences(json))
             {
                 if (defined.Contains(alias)) continue;
                 // One finding per (alias, kind) and step position.
@@ -496,7 +499,7 @@ public sealed class PackValidator : IPackValidator
                     Suggestion = "Reference a non-empty alias, e.g. {RECORD:acc}."
                 });
             }
-            else if (recordKey != null && !IsRegisteredForConsumer(step, recordKey, recordKeys, virtualRecordKeys))
+            else if (!crossTest && recordKey != null && !IsRegisteredForConsumer(step, recordKey, recordKeys, virtualRecordKeys))
             {
                 report.Add(new ValidationFinding
                 {
