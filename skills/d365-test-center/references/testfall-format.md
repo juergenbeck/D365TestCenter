@@ -663,8 +663,9 @@ Anwendung im Handbuch: `docs/handbuch/02-testfall-schreiben/09-negative-path.md`
 | `{GENERATED:company}` | Firmenname |
 | `{GENERATED:text}` | Zufallstext |
 | `{GENERATED:guid}` | Neue GUID, 8 Zeichen (Hex-Suffix) |
-| `{TIMESTAMP}` | ISO-Timestamp (jetzt), 19 Zeichen (`20260424_110403_012`) |
-| `{TIMESTAMP_MINUS_1H}` | ISO-Timestamp (vor 1 Stunde), 19 Zeichen |
+| `{TIMESTAMP}` | Jetzt (UTC) als `yyyyMMdd_HHmmss_fff`, 19 Zeichen (`20260424_110403_012`), kein ISO-Format |
+| `{TIMESTAMP_MINUS_<n><E>}`, `{TIMESTAMP_PLUS_<n><E>}` | Vor beziehungsweise in `n` Minuten (`M`), Stunden (`H`) oder Tagen (`D`), gleiches Format, 19 Zeichen; `n` ein bis vier Ziffern, etwa `{TIMESTAMP_MINUS_3D}` (ADR-2026-12-02-1903, Plugin 5.3.30) |
+| `{TIMESTAMP_ISO}` | Jetzt (UTC) als ISO 8601 (`2026-04-24T11:04:03.0120000Z`) |
 | `{alias.id}` | ID eines per Alias referenzierten Records |
 | `{alias.fields.xxx}` | Feldwert eines Alias-Records |
 | `{alias.outputs.xxx}` (v5.3.5) | OrganizationResponse-Wert aus ExecuteRequest mit `outputAlias` |

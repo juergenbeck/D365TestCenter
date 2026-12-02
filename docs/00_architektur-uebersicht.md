@@ -195,7 +195,7 @@ vollständige Liste steht in
 | Kategorie | Patterns | Beispiel |
 |-----------|----------|---------|
 | GENERATED | firstname, lastname, email, phone, mobile, phone_international, company, text, guid, number, city, street, zip, jobtitle, website | `{GENERATED:email}` ergibt zufällige Adresse auf example.com |
-| Zeit | TIMESTAMP, TIMESTAMP_COMPACT, TIMESTAMP_ISO, TIMESTAMP_PLUS_1H/_2H/_1D, TIMESTAMP_MINUS_30M/_1H/_2H/_3H/_1D | `{TIMESTAMP}` ergibt `yyyyMMdd_HHmmss_fff`, ISO 8601 liefert `{TIMESTAMP_ISO}` |
+| Zeit | TIMESTAMP, TIMESTAMP_COMPACT, TIMESTAMP_ISO, TIMESTAMP_MINUS_<n><E> und TIMESTAMP_PLUS_<n><E> (`n` ein bis vier Ziffern, `E` = `M`, `H` oder `D`, etwa `_30M`, `_1H`, `_3D`) | `{TIMESTAMP}` ergibt `yyyyMMdd_HHmmss_fff`, ISO 8601 liefert `{TIMESTAMP_ISO}` |
 | Kontext | TESTID, GUID, PREFIX, CONTACT_ID, ACCOUNT_ID | `{TESTID}` ergibt die ID des laufenden Testfalls |
 | Alias | alias.id, alias.fields.X, RECORD:alias, RESULT:alias.X, alias.outputs.X, ROW:X | `{myContact.id}` ergibt die ID des Alias "myContact" |
 

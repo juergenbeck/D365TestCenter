@@ -177,8 +177,10 @@ trotzdem spürbar werden.
 
 ## TIMESTAMP
 
-Platzhalter `{TIMESTAMP}`, liefert den aktuellen ISO-UTC-Timestamp.
-Varianten: `{TIMESTAMP_MINUS_1H}`, `{TIMESTAMP_PLUS_1H}`.
+Platzhalter `{TIMESTAMP}`, liefert den aktuellen Zeitpunkt (UTC) im Format
+`yyyyMMdd_HHmmss_fff`. Varianten: `{TIMESTAMP_MINUS_<n><E>}` und
+`{TIMESTAMP_PLUS_<n><E>}` mit `E` = `M`, `H` oder `D` (etwa `{TIMESTAMP_MINUS_3D}`),
+`{TIMESTAMP_COMPACT}` ohne Trenner, `{TIMESTAMP_ISO}` als ISO 8601.
 
 ## Trigger (in Dataverse)
 

@@ -8,9 +8,11 @@ Namen. Ohne Platzhalter könntest du nur statische Tests schreiben.
 
 | Platzhalter | Löst auf zu |
 |---|---|
-| `{TIMESTAMP}` | Aktueller ISO-Timestamp |
-| `{TIMESTAMP_MINUS_1H}` | Timestamp vor 1 Stunde |
-| `{TIMESTAMP_PLUS_1H}` | Timestamp in 1 Stunde |
+| `{TIMESTAMP}` | Jetzt (UTC) im Format `yyyyMMdd_HHmmss_fff`, etwa `20260424_114532_017` |
+| `{TIMESTAMP_MINUS_<n><E>}` | Zeitpunkt vor `n` Minuten (`M`), Stunden (`H`) oder Tagen (`D`), gleiches Format, etwa `{TIMESTAMP_MINUS_3D}` |
+| `{TIMESTAMP_PLUS_<n><E>}` | Zeitpunkt in `n` Minuten, Stunden oder Tagen, gleiches Format, etwa `{TIMESTAMP_PLUS_1H}` |
+| `{TIMESTAMP_COMPACT}` | Jetzt (UTC) ohne Trenner, `yyyyMMddHHmmssfff` |
+| `{TIMESTAMP_ISO}` | Jetzt (UTC) als ISO 8601, etwa `2026-04-24T11:45:32.0170000Z` |
 | `{alias.id}` | GUID eines per Alias registrierten Records |
 | `{alias.fields.xxx}` | Feldwert eines Alias-Records (Datum als ISO-8601 `2026-10-11T15:34:33.0000000Z`, Zahlen mit Dezimalpunkt, unabhängig von der Spracheinstellung) |
 | `{RECORD:alias}` | Ebenfalls GUID, aber für `recordRef` und Filter-Werte |
@@ -31,7 +33,7 @@ Der Klassiker für eindeutige Testdaten.
 "name": "JBE Test Account {TIMESTAMP}"
 ```
 
-Löst sich z.B. zu `JBE Test Account 2026-04-24T11:45:32Z` auf.
+Löst sich z.B. zu `JBE Test Account 20260424_114532_017` auf.
 
 **Warum überhaupt?** Wenn mehrere Testläufe parallel laufen (oder du
 denselben Test mehrfach ausführst), kollidieren sonst z.B.
@@ -44,16 +46,29 @@ macht jeden Testlauf-Datensatz eindeutig.
 "emailaddress1": "jbe_test_{TIMESTAMP}@example.com"
 ```
 
-Löst sich z.B. zu `jbe_test_2026-04-24T11:45:32Z@example.com`.
+Löst sich z.B. zu `jbe_test_20260424_114532_017@example.com`.
 
 **Varianten:**
 
 - `{TIMESTAMP}`, jetzt
-- `{TIMESTAMP_MINUS_1H}`, vor 1 Stunde, nützlich für LUW-Tests wenn man
-  "ältere" Quellen simuliert
-- `{TIMESTAMP_PLUS_1H}`, in 1 Stunde
+- `{TIMESTAMP_MINUS_<n><E>}`, vor `n` Einheiten, nützlich für LUW-Tests, wenn
+  man "ältere" Quellen simuliert: `{TIMESTAMP_MINUS_30M}`, `{TIMESTAMP_MINUS_1H}`,
+  `{TIMESTAMP_MINUS_3D}`
+- `{TIMESTAMP_PLUS_<n><E>}`, in `n` Einheiten: `{TIMESTAMP_PLUS_2H}`, `{TIMESTAMP_PLUS_1D}`
+- `{TIMESTAMP_COMPACT}`, jetzt ohne Trenner (`yyyyMMddHHmmssfff`)
+- `{TIMESTAMP_ISO}`, jetzt als ISO 8601 (`2026-04-24T11:45:32.0170000Z`)
 
-Alle liefern ISO-8601-UTC-Timestamps (`2026-04-24T11:45:32Z`).
+`n` ist eine Zahl mit einer bis vier Ziffern, `E` ist `M` (Minuten), `H`
+(Stunden) oder `D` (Tage), in Großbuchstaben. Alle Abstände eines Aufrufs
+beziehen sich auf denselben Zeitpunkt. `{TIMESTAMP}`, `{TIMESTAMP_COMPACT}` und
+die Abstände sind UTC im gregorianischen Kalender, unabhängig von der
+Spracheinstellung. Steht der Platzhalter allein in einem Datumsfeld, liest der
+Runner den Wert als UTC-Zeitpunkt auf die Sekunde genau, die Millisekunden
+entfallen.
+
+Andere Schreibweisen wie `{TIMESTAMP_MINUS_3W}` oder `{TIMESTAMP_MINUS_12345D}`
+löst die Engine nicht auf, sie gehen als Text weiter. `validate --pack` meldet
+sie als `PLACEHOLDER_UNKNOWN`.
 
 ## Alias-Platzhalter
 
@@ -171,7 +186,7 @@ Platzhalter:
   Für aktuelle Werte: `RetrieveRecord` einschieben.
 - **Verschachtelte Platzhalter**: `{alias.{name_var}.id}`, nicht
   unterstützt.
-- **In Zahlen-Feldern**: `"numberofemployees": "{TIMESTAMP_SECONDS}"` geht
+- **In Zahlen-Feldern**: `"numberofemployees": "{TIMESTAMP_COMPACT}"` geht
   nicht, weil das Feld eine echte Zahl erwartet, und Platzhalter produzieren
   Strings. Workaround: hardcode die Zahl oder nutze `columns` für
   dynamische Werte.
@@ -181,8 +196,9 @@ Platzhalter:
 ```
 +--- Platzhalter-Kurzübersicht ----------------------------+
 |                                                           |
-|  {TIMESTAMP}             -> 2026-04-24T11:45:32Z          |
-|  {TIMESTAMP_MINUS_1H}    -> 2026-04-24T10:45:32Z          |
+|  {TIMESTAMP}             -> 20260424_114532_017           |
+|  {TIMESTAMP_MINUS_1H}    -> 20260424_104532_017           |
+|  {TIMESTAMP_MINUS_3D}    -> 20260421_114532_017           |
 |                                                           |
 |  {acc.id}                -> GUID von Alias 'acc'          |
 |  {acc.fields.name}       -> Feldwert 'name' von 'acc'     |

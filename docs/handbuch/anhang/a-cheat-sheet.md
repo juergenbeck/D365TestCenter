@@ -235,8 +235,9 @@ Legacy-Verben `ExecuteAction` und `CallCustomApi` bleiben als Aliasse erhalten.
 ## Platzhalter-Referenz
 
 ```
-{TIMESTAMP}              <- Aktueller Zeitstempel
-{TIMESTAMP_MINUS_1H}     <- Zeitstempel vor 1h
+{TIMESTAMP}              <- Jetzt (UTC), yyyyMMdd_HHmmss_fff
+{TIMESTAMP_MINUS_1H}     <- vor 1h, gleiches Format
+{TIMESTAMP_PLUS_3D}      <- in 3 Tagen; allgemein _MINUS_/_PLUS_ + n + M/H/D
 {GENERATED:firstname}    <- JBE Test + Zufall
 {GENERATED:lastname}     <- Zufall
 {GENERATED:email}        <- Zufall @example.com
