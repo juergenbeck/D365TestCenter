@@ -3700,8 +3700,14 @@ const AliasAutocomplete = {
         const before = val.substring(0, cursorPos);
         const openBrace = before.lastIndexOf("{");
 
-        // Replace from { to cursor with the full placeholder
-        const newVal = val.substring(0, openBrace) + "{" + item.text + "}" + val.substring(cursorPos);
+        // Replace from { to cursor with the full placeholder. Steht der Cursor mitten in einem
+        // vorhandenen Platzhalter, wird dessen Rest bis einschließlich der schließenden Klammer
+        // mit ersetzt; sonst bliebe etwa aus {TIMESTAMP_PLUS_1|H} der Wert {TIMESTAMP_PLUS_17D}H}
+        // stehen (ADR-2026-12-03-0055, Codex-Lauf 1).
+        const after = val.substring(cursorPos);
+        const restOfToken = /^[^{}\s"]*\}/.exec(after);
+        const tail = restOfToken ? after.substring(restOfToken[0].length) : after;
+        const newVal = val.substring(0, openBrace) + "{" + item.text + "}" + tail;
         input.value = newVal;
         const newCursorPos = openBrace + item.text.length + 2;
         input.selectionStart = input.selectionEnd = newCursorPos;
