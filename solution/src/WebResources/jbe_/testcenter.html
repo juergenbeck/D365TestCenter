@@ -3704,10 +3704,10 @@ const AliasAutocomplete = {
         // vorhandenen Platzhalter, wird dessen Rest bis einschließlich der schließenden Klammer
         // mit ersetzt; sonst bliebe etwa aus {TIMESTAMP_PLUS_1|H} der Wert {TIMESTAMP_PLUS_17D}H}
         // stehen (ADR-2026-12-03-0055, Codex-Lauf 1). Als Rest gilt nur, was aus Zeichen von
-        // Platzhalternamen besteht (Unicode-Buchstaben und -Ziffern wie \w der Engine, dazu _ . : [ ] = -);
+        // Platzhalternamen besteht (\w der .NET-Engine, also \p{L}\p{Mn}\p{Nd}\p{Pc}, dazu . : [ ] = -);
         // anderer Text vor einer Klammer, etwa "/EUR}", bleibt stehen.
         const after = val.substring(cursorPos);
-        const restOfToken = /^[\p{L}\p{N}_.:\[\]=-]*\}/u.exec(after);
+        const restOfToken = /^[\p{L}\p{Mn}\p{Nd}\p{Pc}.:\[\]=-]*\}/u.exec(after);
         const tail = restOfToken ? after.substring(restOfToken[0].length) : after;
         const newVal = val.substring(0, openBrace) + "{" + item.text + "}" + tail;
         input.value = newVal;
