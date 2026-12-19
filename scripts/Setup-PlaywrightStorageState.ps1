@@ -24,6 +24,10 @@
     Exactly one full non-production host without a marker, passed to --allow-host,
     e.g. "org37d765dc.crm17.dynamics.com". Hosts with prod, prd, production or live stay refused.
 
+.PARAMETER BrowserChannel
+    Installed browser instead of the bundled Chromium, passed to --browser-channel,
+    e.g. "msedge". Use the same channel for the test run (Run-UiSmokes.ps1 -BrowserChannel).
+
 .NOTES
     Pre-requisites:
       1. dotnet build must succeed (CLI project)
@@ -38,7 +42,8 @@ param(
     [Parameter(Mandatory)] [string]$Org,
     [string]$Output = "auth/storage-state.json",
     [string[]]$AllowEnv = @(),
-    [string]$AllowHost = ""
+    [string]$AllowHost = "",
+    [string]$BrowserChannel = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,6 +81,7 @@ Push-Location $cliProj
 try {
     $allowArgs = @($AllowEnv | ForEach-Object { "--allow-env"; $_ })
     if ($AllowHost) { $allowArgs += @("--allow-host", $AllowHost) }
+    if ($BrowserChannel) { $allowArgs += @("--browser-channel", $BrowserChannel) }
     dotnet $dll ui-setup --org $Org --output $Output @allowArgs
     $exitCode = $LASTEXITCODE
 } finally { Pop-Location }

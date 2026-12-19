@@ -36,6 +36,7 @@ speichert Cookies und localStorage als Storage-State-JSON (Lebensdauer rund 24 h
 | `-Org` | Pflicht (CLI: `--org`) |
 | `-Output` | Default `auth/storage-state.json` (relativ zum CLI-Arbeitsverzeichnis oder absolut) |
 | `-AllowEnv` | zusätzliche Umgebungsmarker, je Marker ein `--allow-env <marker>` an die CLI |
+| `-BrowserChannel` | installierter Browser statt des mitgelieferten Chromium (CLI: `--browser-channel`), etwa `msedge`; auch in `Run-UiSmokes.ps1` und bei `run` |
 | `-AllowHost` | genau ein vollständiger Host ohne Marker (CLI: `--allow-host`), etwa `org37d765dc.crm17.dynamics.com` |
 | Ohne Zusatz zugelassen | Hosts mit `-dev.` oder `-test.` |
 | Nie zulassbar | Produktionsmarker `prod`, `prd`, `production`, `live` |
@@ -49,6 +50,16 @@ Projekt, nicht das Produkt. Eine Umgebung ohne Marker im Host (Testorganisation 
 `production` oder `live` (getrennt durch Punkt oder Bindestrich) bleibt gesperrt. Für jede Umgebung außer DEV zeigt die CLI vor dem Browserstart einen Hinweis: die
 zulässigen Lese- und Schreibschritte regelt das beauftragende Projekt, der Anmeldezustand erweitert den
 Testumfang nicht. Fehlercodes: 1 bei fehlendem `--org`, 2 bei nicht zugelassenem Host.
+
+### Browser wählen: `--browser-channel`
+
+Ohne Angabe startet Playwright das mitgelieferte Chromium (unverändert). `--browser-channel <kanal>` bei
+`ui-setup` und `run` startet stattdessen einen installierten Browser über `BrowserTypeLaunchOptions.Channel`
+(`BrowserChannel.Known`: `msedge`, `msedge-beta`, `msedge-dev`, `msedge-canary`, `chrome`, `chrome-beta`,
+`chrome-dev`, `chrome-canary`). Anlass war ein Rechner, auf dem das mitgelieferte Chromium mit
+`PlaywrightException: spawn UNKNOWN` nicht startete (Windows: SideBySide-Konfiguration ungültig), Edge aber
+schon. Anmeldezustand und Lauf mit demselben Kanal fahren. Ein unbekannter Wert endet vor Anmeldung
+beziehungsweise Browserstart (`run` Exit 2, `ui-setup` Exit 1).
 
 ### Pre-Deploy-Hook: `Run-UiSmokes.ps1`
 

@@ -83,6 +83,8 @@ public static class Program
             "Browser locale for UI tests"));
         runCommand.AddOption(new Option<string?>("--browser-trace",
             "Path to write Playwright trace.zip (default: skip tracing)"));
+        runCommand.AddOption(new Option<string?>("--browser-channel",
+            "Installed browser for UI tests instead of the bundled Chromium, e.g. 'msedge' (also chrome, msedge-beta, ...)."));
         // E2 (ADR-0008): after the run, write results back into the Markdown
         // test definitions under --sync-defs (front-matter ergebnis_historie SSOT).
         runCommand.AddOption(new Option<string?>("--sync-defs",
@@ -92,8 +94,8 @@ public static class Program
         // ADR 2026-09-16-1957: evidence documentation (screenshots with purpose + HTML/DOCX).
         runCommand.AddOption(new Option<string?>("--evidence-dir",
             "Directory for the evidence documentation of this run: screenshots, evidence.json, testdokumentation.html and testdokumentation.docx."));
-        runCommand.Handler = CommandHandler.Create<string, string?, string?, string?, string?, bool, string, bool, string, string?, bool, string, string?, string?, string?, string?>(
-            RunTests);
+        // 17 options exceed the generic Create<...> overloads; bind by name through a delegate type.
+        runCommand.Handler = CommandHandler.Create(new RunTestsHandler(RunTests));
         rootCommand.AddCommand(runCommand);
 
         // ── evidence-report command (ADR 2026-09-16-1957) ────────
@@ -341,7 +343,9 @@ public static class Program
             "Additional non-production environment marker, e.g. 'uat' for contoso-uat.crm4.dynamics.com (repeatable)."));
         uiSetupCommand.AddOption(new Option<string>("--allow-host",
             "Exactly one full non-production Dataverse host without an environment marker, e.g. 'org37d765dc.crm17.dynamics.com'. Hosts with prod, prd, production or live stay refused."));
-        uiSetupCommand.Handler = CommandHandler.Create<string, string, string[], string>(
+        uiSetupCommand.AddOption(new Option<string?>("--browser-channel",
+            "Installed browser for the login instead of the bundled Chromium, e.g. 'msedge' (also chrome, msedge-beta, ...)."));
+        uiSetupCommand.Handler = CommandHandler.Create<string, string, string[], string, string?>(
             D365TestCenter.Cli.UiAutomation.StorageStateSetup.RunAsync);
         rootCommand.AddCommand(uiSetupCommand);
 
@@ -352,13 +356,26 @@ public static class Program
     //  Commands
     // ════════════════════════════════════════════════════════════════
 
+    delegate Task<int> RunTestsHandler(
+        string org, string? clientId, string? clientSecret, string? tenantId,
+        string? token, bool interactive, string filter, bool keepRecords, string config,
+        string? browserState, bool browserHeaded, string browserLocale, string? browserTrace,
+        string? syncDefs, string? env, string? evidenceDir, string? browserChannel);
+
     static Task<int> RunTests(
         string org, string? clientId, string? clientSecret, string? tenantId,
         string? token, bool interactive, string filter, bool keepRecords, string config,
         string? browserState, bool browserHeaded, string browserLocale, string? browserTrace,
-        string? syncDefs, string? env, string? evidenceDir)
+        string? syncDefs, string? env, string? evidenceDir, string? browserChannel)
     {
         WriteHeader(org, filter, config);
+
+        // Checked before connecting: a typo must not cost a login or a run.
+        if (!D365TestCenter.Cli.UiAutomation.BrowserChannel.TryNormalize(browserChannel, out var channel, out var channelError))
+        {
+            Console.WriteLine($"  FEHLER: {channelError}");
+            return Task.FromResult(2);
+        }
 
         try
         {
@@ -383,12 +400,14 @@ public static class Program
                     locale: browserLocale,
                     tracePath: browserTrace,
                     log: Console.WriteLine,
-                    evidence: evidence)
+                    evidence: evidence,
+                    channel: channel)
                 : null;
 
             if (browser != null)
             {
-                Console.WriteLine($"  UI automation: Storage-State={browserState}, Headed={browserHeaded}, Locale={browserLocale}");
+                Console.WriteLine($"  UI automation: Storage-State={browserState}, Headed={browserHeaded}, Locale={browserLocale}, " +
+                    $"Browser={channel ?? "mitgeliefertes Chromium"}");
             }
             Console.WriteLine();
 

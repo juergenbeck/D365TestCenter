@@ -29,6 +29,7 @@ public sealed class PlaywrightBrowserActionExecutor : IBrowserActionExecutor
     private readonly string? _tracePath;
     private readonly Action<string> _log;
     private readonly EvidenceCollector? _evidence;
+    private readonly string? _channel;
 
     private IPlaywright? _playwright;
     private IBrowser? _browser;
@@ -44,7 +45,8 @@ public sealed class PlaywrightBrowserActionExecutor : IBrowserActionExecutor
         string locale = "de-DE",
         string? tracePath = null,
         Action<string>? log = null,
-        EvidenceCollector? evidence = null)
+        EvidenceCollector? evidence = null,
+        string? channel = null)
     {
         _storageStatePath = storageStatePath ?? throw new ArgumentNullException(nameof(storageStatePath));
         _headless = headless;
@@ -52,6 +54,7 @@ public sealed class PlaywrightBrowserActionExecutor : IBrowserActionExecutor
         _tracePath = tracePath;
         _log = log ?? Console.WriteLine;
         _evidence = evidence;
+        _channel = channel;
     }
 
     private async Task<IPage> EnsurePageAsync()
@@ -66,7 +69,8 @@ public sealed class PlaywrightBrowserActionExecutor : IBrowserActionExecutor
         }
 
         _playwright = await Playwright.CreateAsync();
-        _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = _headless });
+        // --browser-channel: null keeps the bundled Chromium, "msedge" etc. an installed browser.
+        _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = _headless, Channel = _channel });
         _context = await _browser.NewContextAsync(new BrowserNewContextOptions
         {
             StorageStatePath = _storageStatePath,

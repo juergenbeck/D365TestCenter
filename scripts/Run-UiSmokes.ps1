@@ -65,6 +65,10 @@
 .PARAMETER Headed
     Run browser headed instead of headless (local debug only).
 
+.PARAMETER BrowserChannel
+    Installed browser instead of the bundled Chromium, passed to --browser-channel,
+    e.g. "msedge". Default: bundled Chromium.
+
 .PARAMETER CliDll
     Path override for D365TestCenter.Cli.dll. Default: relative to this script's
     parent (../backend/D365TestCenter.Cli/bin/Debug/net8.0/D365TestCenter.Cli.dll).
@@ -95,6 +99,7 @@ param(
     [string]$Trace,
     [int]$MaxAttempts = 2,
     [switch]$Headed,
+    [string]$BrowserChannel = "",
     [string]$CliDll
 )
 
@@ -163,6 +168,7 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
     )
     if ($Headed) { $cliArgs += "--browser-headed" }
     if ($tracePath) { $cliArgs += @("--browser-trace", $tracePath) }
+    if ($BrowserChannel) { $cliArgs += @("--browser-channel", $BrowserChannel) }
 
     & dotnet @cliArgs
     $lastExit = $LASTEXITCODE

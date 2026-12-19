@@ -20,11 +20,18 @@ namespace D365TestCenter.Cli.UiAutomation;
 /// </summary>
 public static class StorageStateSetup
 {
-    public static async Task<int> RunAsync(string org, string output, string[]? allowEnv = null, string? allowHost = null)
+    public static async Task<int> RunAsync(string org, string output, string[]? allowEnv = null, string? allowHost = null,
+        string? browserChannel = null)
     {
         if (string.IsNullOrWhiteSpace(org))
         {
             Console.Error.WriteLine("--org is required");
+            return 1;
+        }
+
+        if (!BrowserChannel.TryNormalize(browserChannel, out var channel, out var channelError))
+        {
+            Console.Error.WriteLine($"FEHLER: {channelError}");
             return 1;
         }
 
@@ -48,6 +55,7 @@ public static class StorageStateSetup
         Console.WriteLine($"==> Storage-State-Setup");
         Console.WriteLine($"    Org:    {org}");
         Console.WriteLine($"    Output: {output}");
+        Console.WriteLine($"    Browser: {channel ?? "mitgeliefertes Chromium"}");
         Console.WriteLine();
         Console.WriteLine("WICHTIG: idealerweise im Inkognito-Browser-Modus einloggen,");
         Console.WriteLine("um Token-Spillover auf andere Tenants/Apps zu vermeiden.");
@@ -56,7 +64,7 @@ public static class StorageStateSetup
         Directory.CreateDirectory(Path.GetDirectoryName(output) ?? ".");
 
         using var pw = await Playwright.CreateAsync();
-        await using var browser = await pw.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = false });
+        await using var browser = await pw.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = false, Channel = channel });
         var context = await browser.NewContextAsync();
         var page = await context.NewPageAsync();
 
@@ -110,7 +118,8 @@ public static class StorageStateSetup
         Console.WriteLine($"    Lebensdauer: ~24h für SPA-Flow (Microsoft Identity Platform Default).");
         Console.WriteLine();
         Console.WriteLine($"Run UI tests via:");
-        Console.WriteLine($"  D365TestCenter.Cli run --org {org} --browser-state {output} --filter <UI-TestId-Muster> ...");
+        var channelArg = channel != null ? $" --browser-channel {channel}" : "";
+        Console.WriteLine($"  D365TestCenter.Cli run --org {org} --browser-state {output}{channelArg} --filter <UI-TestId-Muster> ...");
 
         await browser.CloseAsync();
         return 0;

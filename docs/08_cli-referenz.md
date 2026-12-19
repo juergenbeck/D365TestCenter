@@ -55,7 +55,7 @@ Führt Testfälle gegen eine Dataverse-Umgebung aus (liest `jbe_testcase`, legt 
 ```
 run --org <url> <auth> [--filter <pattern>] [--keep-records] [--config <profil>]
     [--browser-state <pfad>] [--browser-headed] [--browser-locale <loc>] [--browser-trace <pfad>]
-    [--sync-defs <dir>] [--env <label>] [--evidence-dir <dir>]
+    [--browser-channel <kanal>] [--sync-defs <dir>] [--env <label>] [--evidence-dir <dir>]
 ```
 
 | Option | Default | Beschreibung |
@@ -66,6 +66,7 @@ run --org <url> <auth> [--filter <pattern>] [--keep-records] [--config <profil>]
 | `--browser-headed` | `false` | Browser sichtbar (Default headless) |
 | `--browser-locale` | `de-DE` | Browser-Locale für UI-Tests |
 | `--browser-trace` | - | Pfad für Playwright-`trace.zip` |
+| `--browser-channel` | - (mitgeliefertes Chromium) | Installierten Browser statt des mitgelieferten Chromium starten: `msedge`, `msedge-beta`, `msedge-dev`, `msedge-canary`, `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary`. Für einen Rechner, auf dem das mitgelieferte Chromium nicht startet (etwa `spawn UNKNOWN`). Ein unbekannter Wert endet vor der Anmeldung mit Exit-Code `2`. |
 | `--sync-defs` | - | Nach dem Lauf die Ergebnisse in die Markdown-Definitionen unter diesem Verzeichnis zurückschreiben (E2-Round-Trip, Komfort-Variante zu `sync-results`) |
 | `--env` | aus `--org`-Host abgeleitet | Env-Label für den zurückgeschriebenen Historien-Eintrag |
 | `--evidence-dir` | - | Testdokumentation des Laufs in diesem Ordner: Belegbilder (`bilder/`), `evidence.json`, `testdokumentation.html` und `testdokumentation.docx`. Ohne den Schalter entsteht kein Ordner, und `screenshot`-Steps ohne die neuen Felder schreiben wie bisher nach `%TEMP%`. Siehe [Doku und Reporting](09_doku-und-reporting.md#4a-testdokumentation-mit-belegbildern). |
@@ -286,13 +287,14 @@ das die Tests beauftragt, regelt, welche Lese- und Schreibschritte dort zulässi
 Anmeldezustand erweitert den beauftragten Testumfang nicht.
 
 ```
-ui-setup --org <url> [--output <pfad>] [--allow-env <marker>]... [--allow-host <host>]
+ui-setup --org <url> [--output <pfad>] [--allow-env <marker>]... [--allow-host <host>] [--browser-channel <kanal>]
 ```
 
 | Option | Default | Beschreibung |
 |---|---|---|
 | `--output` | `auth/storage-state.json` | Ausgabepfad des Storage-State-JSON (in `.gitignore` halten) |
 | `--allow-env` | - | Zusätzlicher Marker einer Nicht-Produktionsumgebung (nur Buchstaben und Ziffern, z.B. `uat` für Hosts mit `-uat.`); wiederholbar |
+| `--browser-channel` | - (mitgeliefertes Chromium) | Installierter Browser für die Anmeldung, Werte wie bei `run`. Ein unbekannter Wert endet vor dem Browserstart mit Exit-Code `1`. `run` mit demselben Kanal starten, damit Anmeldezustand und Testlauf denselben Browser nutzen. |
 | `--allow-host` | - | Genau ein vollständiger Host einer Nicht-Produktionsumgebung ohne Marker, z.B. `org37d765dc.crm17.dynamics.com`; muss dem Host von `--org` gleichen (Groß- und Kleinschreibung egal), nicht wiederholbar |
 
 Der erzeugte State wird danach an `run --browser-state <pfad>` übergeben.

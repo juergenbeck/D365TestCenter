@@ -114,6 +114,84 @@ public sealed class UiStorageStateSetupTests
             "org37d765dc.crm17.dynamics.com"));
     }
 
+    // --browser-channel: bundled Chromium by default, an installed browser on request.
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("  ", null)]
+    [InlineData("msedge", "msedge")]
+    [InlineData(" MSEdge ", "msedge")]
+    [InlineData("chrome", "chrome")]
+    public void BrowserChannel_NormalizesKnownChannels(string? value, string? expected)
+    {
+        Assert.True(BrowserChannel.TryNormalize(value, out var channel, out var error));
+        Assert.Equal(expected, channel);
+        Assert.Null(error);
+    }
+
+    [Theory]
+    [InlineData("edge")]
+    [InlineData("firefox")]
+    [InlineData("msedge;calc")]
+    public void BrowserChannel_RefusesUnknownChannels(string value)
+    {
+        Assert.False(BrowserChannel.TryNormalize(value, out var channel, out var error));
+        Assert.Null(channel);
+        Assert.Contains("msedge", error);
+    }
+
+    [Fact]
+    public async Task Run_BindsAllOptions_AndRefusesUnknownChannelBeforeConnecting()
+    {
+        var (exitCode, text) = await InvokeCli(["run", "--org", "https://contoso-dev.crm4.dynamics.com",
+            "--filter", "ABC-UI-*", "--config", "standard", "--browser-channel", "edgy"]);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("Org:    https://contoso-dev.crm4.dynamics.com", text);
+        Assert.Contains("Filter: ABC-UI-*", text);
+        Assert.Contains("--browser-channel 'edgy' ist unbekannt", text);
+        Assert.DoesNotContain("Verbunden", text);
+    }
+
+    [Fact]
+    public async Task UiSetup_RefusesUnknownChannel_BeforeBrowserStart()
+    {
+        var (exitCode, text) = await InvokeCli(["ui-setup", "--org", "https://contoso-dev.crm4.dynamics.com",
+            "--browser-channel", "edgy"]);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("--browser-channel 'edgy' ist unbekannt", text);
+        Assert.DoesNotContain("Storage-State-Setup", text);
+    }
+
+    [Fact]
+    public async Task Help_ListsBrowserChannel_ForRunAndUiSetup()
+    {
+        var (_, run) = await InvokeCli(["run", "--help"]);
+        var (_, setup) = await InvokeCli(["ui-setup", "--help"]);
+        Assert.Contains("--browser-channel", run);
+        Assert.Contains("--browser-channel", setup);
+    }
+
+    private static async Task<(int ExitCode, string Text)> InvokeCli(string[] args)
+    {
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+            Console.SetError(error);
+            var exitCode = await Program.Main(args);
+            return (exitCode, output.ToString() + error.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+    }
+
     [Fact]
     public async Task UiSetupHelp_ListsAllowEnvOption()
     {
