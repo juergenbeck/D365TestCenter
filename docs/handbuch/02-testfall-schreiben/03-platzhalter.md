@@ -154,7 +154,11 @@ Lookups auf `systemuser` setzen oder prüfen, ohne eine Benutzer-GUID im Pack:
 ```
 
 Im CLI-Pfad ist das der Benutzer oder Service Principal der Verbindung, im
-Plugin-Pfad der Benutzer, unter dem das Plugin läuft.
+Plugin-Pfad der Benutzer, unter dem das Plugin läuft. In UI-Tests ist der im
+Browser angemeldete Benutzer (aus dem Anmeldezustand `--browser-state`) davon
+unabhängig und kann ein anderer sein. Wer den Browser-Benutzer braucht, liest
+ihn im Browser, etwa per `evaluate` aus
+`Xrm.Utility.getGlobalContext().userSettings.userId`.
 
 ## GENERATED-Platzhalter
 

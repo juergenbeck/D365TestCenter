@@ -56,6 +56,8 @@ public sealed class PackValidator : IPackValidator
         "WaitForRecord",
         "FindRecord",
         "TrackRecord",
+        "AssociateRecord",
+        "DisassociateRecord",
         "WaitForFieldValue",
         "WaitForNotExists",
         "WaitForAsyncCompletion",
@@ -241,6 +243,10 @@ public sealed class PackValidator : IPackValidator
     /// </summary>
     private static bool RunnerUnwrapsRecordPrefix(TestStep step, string path, string text)
     {
+        // AssociateRecord/DisassociateRecord unwrap every 'related' entry like recordRef.
+        if (IsAssociationAction(step.Action ?? "") && string.Equals(path, "related", StringComparison.Ordinal)
+            && UnwrapRecordReference(text.Trim()) != null)
+            return true;
         var picked = RunnerPickedRecordReferencePath(step);
         return picked != null && string.Equals(path, picked, StringComparison.Ordinal)
             && UnwrapRecordReference(text) != null;
@@ -259,7 +265,8 @@ public sealed class PackValidator : IPackValidator
         var action = step.Action ?? "";
         if (action.Equals("UpdateRecord", StringComparison.OrdinalIgnoreCase)
             || action.Equals("DeleteRecord", StringComparison.OrdinalIgnoreCase)
-            || action.Equals("WaitForFieldValue", StringComparison.OrdinalIgnoreCase))
+            || action.Equals("WaitForFieldValue", StringComparison.OrdinalIgnoreCase)
+            || IsAssociationAction(action))
             return step.RecordRef != null ? "recordRef" : "alias";
         if (action.Equals("RetrieveRecord", StringComparison.OrdinalIgnoreCase))
             return step.Alias != null ? "alias" : "recordRef";
@@ -466,6 +473,8 @@ public sealed class PackValidator : IPackValidator
             {
                 var obj = JObject.FromObject(step);
                 if (recordKey != null && pickedPath != null) obj.Remove(pickedPath);
+                // 'related' entries are record lookups, checked below against the registry.
+                if (IsAssociationAction(step.Action ?? "")) obj.Remove("related");
                 json = obj.ToString(Formatting.None);
             }
             catch { json = ""; }
@@ -519,6 +528,29 @@ public sealed class PackValidator : IPackValidator
                 });
             }
 
+            // AssociateRecord/DisassociateRecord: every 'related' entry is a record lookup too
+            // (plain alias or {RECORD:alias}, TestRunner.BuildAssociationRequest).
+            if (!crossTest && IsAssociationAction(step.Action ?? "") && step.Related != null)
+            {
+                foreach (var raw in step.Related)
+                {
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    var key = UnwrapRecordReference(raw.Trim()) ?? raw.Trim();
+                    if (recordKeys.Contains(key) || !reported.Add($"related|{key}")) continue;
+                    report.Add(new ValidationFinding
+                    {
+                        TestId = tc.Id,
+                        StepNumber = step.StepNumber,
+                        Severity = ValidationSeverity.Warning,
+                        Code = "ALIAS_UNDEFINED",
+                        Message = $"Step{where} lists '{raw}' in 'related', but no earlier step registers a record " +
+                                  "under that name. The runner fails on the lookup.",
+                        Suggestion = "Register the record on an earlier CreateRecord, FindRecord, WaitForRecord or " +
+                                     "TrackRecord step, or fix a typo in the alias."
+                    });
+                }
+            }
+
             // What this step registers becomes visible to LATER steps only.
             if (!string.IsNullOrWhiteSpace(step.Alias)) defined.Add(step.Alias!.Trim());
             if (!string.IsNullOrWhiteSpace(step.OutputAlias)) defined.Add(step.OutputAlias!.Trim());
@@ -558,6 +590,10 @@ public sealed class PackValidator : IPackValidator
     /// </summary>
     private static readonly HashSet<string> _virtualEnvironmentVariableFields =
         new HashSet<string>(StringComparer.Ordinal) { "value", "schemaname", "resolvedsource" };
+
+    private static bool IsAssociationAction(string action) =>
+        action.Equals("AssociateRecord", StringComparison.OrdinalIgnoreCase)
+        || action.Equals("DisassociateRecord", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsAssertRecord(TestStep step) =>
         string.Equals(step.Action, "Assert", StringComparison.OrdinalIgnoreCase)
@@ -655,6 +691,27 @@ public sealed class PackValidator : IPackValidator
                                  "'contoso_RecalculateScore')."
                 });
             }
+        }
+
+        // R4c ASSOCIATION_MISSING_FIELDS: AssociateRecord/DisassociateRecord without
+        // relationship, record reference or related entries throws at runtime.
+        if (IsAssociationAction(action)
+            && (string.IsNullOrWhiteSpace(step.Relationship)
+                || (string.IsNullOrWhiteSpace(step.RecordRef) && string.IsNullOrWhiteSpace(step.Alias))
+                || step.Related == null || step.Related.Count == 0
+                || step.Related.Any(string.IsNullOrWhiteSpace)))
+        {
+            report.Add(new ValidationFinding
+            {
+                TestId = tc.Id,
+                StepNumber = step.StepNumber,
+                Severity = ValidationSeverity.Error,
+                Code = "ASSOCIATION_MISSING_FIELDS",
+                Message = $"{action} needs 'relationship', 'recordRef' (or 'alias') and a non-empty 'related' list " +
+                          "without empty entries. The TestRunner would throw at runtime.",
+                Suggestion = "E.g. { \"action\": \"AssociateRecord\", \"recordRef\": \"{RECORD:order}\", " +
+                             "\"relationship\": \"contoso_order_sample\", \"related\": [\"sample1\", \"sample2\"] }."
+            });
         }
 
         // R4b TRACKRECORD_MISSING_FIELDS: TrackRecord without entity or recordId

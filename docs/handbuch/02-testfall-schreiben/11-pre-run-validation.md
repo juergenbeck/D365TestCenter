@@ -31,6 +31,7 @@ braucht weder Auth noch Org-Metadata. Dynamische Checks gegen die Ziel-Env
 | `FILTER_FIELD_NOT_LOGICAL` | Error | Filter `field` im OData-Format `_xxx_value` statt Logical-Name. |
 | `FILTER_OPERATOR_VALUE_NULL` | Error | Operator `eq`/`ne` mit `value: null` statt `isnull`/`isnotnull`. |
 | `EXECUTEREQUEST_MISSING_NAME` | Error | `ExecuteRequest`/`CallCustomApi`/`ExecuteAction` ohne `requestName`, `actionName`, `apiName` oder `entity`. |
+| `ASSOCIATION_MISSING_FIELDS` | Error | `AssociateRecord`/`DisassociateRecord` ohne `relationship`, ohne `recordRef` und `alias` oder mit leerer `related`-Liste beziehungsweise leerem Eintrag darin. |
 | `LOOKUP_BIND_FORMAT` | Warning | Field-Key mit `@odata.bind` hat OData-Wrapping (`_xxx_value@odata.bind`) statt Logical-Name. |
 | `STATECODE_STATUSCODE_HINT` | Warning | Create/Update setzt `statuscode` ohne `statecode` (Plattform-Validierung lehnt oft ab). |
 | `ASSERT_TARGET_INCOMPLETE` | Error | `Assert target=Query` ohne `entity`+`filter`, oder `target=Record` ohne `recordRef`. |

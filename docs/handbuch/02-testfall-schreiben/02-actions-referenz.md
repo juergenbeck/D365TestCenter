@@ -16,6 +16,7 @@ typische Fallen, und wofür sie da sind.
 | [`WaitForFieldValue`](#waitforfieldvalue) | Warten bis ein Feld einen Wert hat |
 | [`WaitForNotExists`](#waitfornotexists) | Warten bis ein Record nicht mehr existiert (async-Lösch-Tests, v5.3.12) |
 | [`TrackRecord`](#trackrecord) | Serverseitig erzeugten Record (bekannte ID) fürs Cleanup vormerken (2026-07-17) |
+| [`AssociateRecord` / `DisassociateRecord`](#associaterecord--disassociaterecord) | Datensätze über eine N:N-Beziehung verknüpfen oder die Verknüpfung lösen |
 | [`ExecuteRequest`](#executerequest) | Beliebige SDK-Message (Merge, QualifyLead, Custom Actions, Custom APIs) |
 | [`SetEnvironmentVariable`](#setenvironmentvariable-plugin-v53) | Environment-Variable setzen mit Auto-Restore (v5.3+) |
 | [`RetrieveEnvironmentVariable`](#retrieveenvironmentvariable-plugin-v53) | Environment-Variable lesen (v5.3+) |
@@ -378,6 +379,51 @@ und deren ID als Output liefert (dann braucht es keine `WaitForRecord`-Query).
   zweiter Löschlisten-Eintrag.
 - Vollständiges Cleanup-Bild (wann `TrackRecord` vs. `trackForCleanup` vs.
   `cleanupChildren`): [12-cleanup-und-testdaten-hygiene.md](12-cleanup-und-testdaten-hygiene.md).
+
+## AssociateRecord / DisassociateRecord
+
+Verknüpft einen Datensatz über eine N:N-Beziehung mit einem oder mehreren
+anderen Datensätzen (`AssociateRecord`) oder löst diese Verknüpfung wieder
+(`DisassociateRecord`). Alle Einträge in `related` gehen in **einen** Aufruf
+(`RelatedEntities`), so wie ein Plugin auf `Associate` sie sieht.
+
+```json
+{ "stepNumber": 4, "action": "AssociateRecord",
+  "recordRef": "{RECORD:auftrag}",
+  "relationship": "contoso_auftrag_muster",
+  "related": ["muster1", "{RECORD:muster2}"]
+}
+```
+
+| Feld | Pflicht | Bedeutung |
+|---|:---:|---|
+| `recordRef` oder `alias` | ja | Der Datensatz, an dem verknüpft wird: Alias oder `{RECORD:alias}` eines vorher registrierten Records. |
+| `relationship` | ja | Schemaname der Beziehung, etwa `contoso_auftrag_muster`. |
+| `related` | ja | Liste der Datensätze auf der anderen Seite, je ein Alias oder `{RECORD:alias}`. |
+| `entity` | nein | Tabelle des Datensatzes, falls sie vom registrierten Typ abweicht (selten). |
+
+**Besonderheiten:**
+
+- Jeder Alias muss vorher registriert sein (`CreateRecord`, `FindRecord`,
+  `WaitForRecord`, `TrackRecord`). Ein unbekannter Alias ist ein Fehler des
+  Schritts, es geht dann kein Aufruf an Dataverse; der Pre-Run-Validator meldet
+  ihn als `ALIAS_UNDEFINED`, fehlende Felder als `ASSOCIATION_MISSING_FIELDS`.
+- Selbstbezogene Beziehung (beide Seiten dieselbe Tabelle): Der Runner setzt
+  die Rolle des Ausgangsdatensatzes selbst (`PrimaryEntityRole = Referencing`).
+- Cleanup: Die Verknüpfung kommt nicht auf die Löschliste. Beim Löschen eines
+  Datensatzes entfernt Dataverse dessen N:N-Verknüpfungen mit, das Aufräumen
+  der angelegten Datensätze läuft also wie vorher. Gefundene Bestandsdatensätze
+  bleiben unberührt; nur die Verknüpfung zu einem gelöschten Testdatensatz
+  verschwindet mit ihm. Verknüpfst du zwei Bestandsdatensätze, die beide nicht
+  gelöscht werden (etwa per `FindRecord` gefunden), bleibt die Verknüpfung nach
+  dem Test bestehen; dann gehört ein `DisassociateRecord` ans Ende des Tests.
+- Gedacht für N:N-Beziehungen. Eine 1:N-Beziehung setzt du über das
+  Lookup-Feld per `UpdateRecord`.
+- `expectFailure` und `expectException` gehen wie bei `CreateRecord` über den
+  sandbox-sicheren Pfad, etwa um zu prüfen, dass ein Plugin auf `Associate`
+  eine doppelte Verknüpfung ablehnt.
+- Platzhalter in `relationship` und `related` werden nicht aufgelöst; `related`
+  nimmt nur Aliasse, keine GUIDs.
 
 ## ExecuteRequest
 

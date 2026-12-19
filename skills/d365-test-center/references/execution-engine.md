@@ -155,7 +155,8 @@ exponiert dieselbe Logik ohne Run-Execution für IDE-Lint oder CI-Pre-Commit.
 
 | Code | Severity | Wann |
 |---|---|---|
-| `ACTION_UNKNOWN` | Error | Action nicht in Whitelist (CreateRecord, UpdateRecord, DeleteRecord, ExecuteRequest, CallCustomApi, ExecuteAction, RetrieveRecord, WaitForRecord, FindRecord, TrackRecord, WaitForFieldValue, WaitForNotExists, WaitForAsyncCompletion, AssertEnvironment, Assert, Wait, Delay, SetEnvironmentVariable, RetrieveEnvironmentVariable, BrowserAction). Levenshtein-Vorschlag bei Distance <=2. |
+| `ACTION_UNKNOWN` | Error | Action nicht in Whitelist (CreateRecord, UpdateRecord, DeleteRecord, ExecuteRequest, CallCustomApi, ExecuteAction, RetrieveRecord, WaitForRecord, FindRecord, TrackRecord, AssociateRecord, DisassociateRecord, WaitForFieldValue, WaitForNotExists, WaitForAsyncCompletion, AssertEnvironment, Assert, Wait, Delay, SetEnvironmentVariable, RetrieveEnvironmentVariable, BrowserAction). Levenshtein-Vorschlag bei Distance <=2. |
+| `ASSOCIATION_MISSING_FIELDS` | Error | `AssociateRecord`/`DisassociateRecord` ohne `relationship`, ohne `recordRef`/`alias` oder mit leerer `related`-Liste (oder leerem Eintrag); ein unbekannter Alias in `related` kommt als `ALIAS_UNDEFINED` (Warning). |
 | `TRACKRECORD_MISSING_FIELDS` | Error | `TrackRecord` ohne `entity` oder `recordId` (FB-54): der Runner würde zur Laufzeit werfen. |
 | `FILTER_FIELD_NOT_LOGICAL` | Error | Filter-`field` im OData-Format `_xxx_value` statt Logical-Name. Würde im Async-Pfad `'<entity>' entity doesn't contain attribute with Name = '_xxx_value' and NameMapping = 'Logical'` werfen. |
 | `FILTER_OPERATOR_VALUE_NULL` | Error | Operator `eq`/`ne` mit `value: null`. Plattform-Async-Pfad cast`t DBNull nicht zu Guid/Int. |

@@ -314,6 +314,21 @@ public sealed class TestStep
     public string? RecordRef { get; set; }
 
     /// <summary>
+    /// AssociateRecord/DisassociateRecord: schema name of the N:N relationship,
+    /// e.g. "contoso_order_sample".
+    /// </summary>
+    [JsonProperty("relationship")]
+    public string? Relationship { get; set; }
+
+    /// <summary>
+    /// AssociateRecord/DisassociateRecord: the records on the other side, each an alias
+    /// registered by an earlier step or "{RECORD:alias}". All of them go into one request
+    /// (RelatedEntities).
+    /// </summary>
+    [JsonProperty("related")]
+    public List<string>? Related { get; set; }
+
+    /// <summary>
     /// FindRecord/WaitForRecord: found record goes into the cleanup delete list.
     /// Default false (a FOUND record is master data and must never be deleted).
     /// Set true only when the found record was created SERVER-SIDE during this

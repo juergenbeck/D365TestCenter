@@ -94,6 +94,8 @@ auszuschreiben:
   sie (`TestCenterOrchestrator.OrganizationUrl` -> `TestRunner.OrganizationUrl`).
 - **`{CURRENT_USER_ID}`**: `systemuserid` des angemeldeten Benutzers aus `WhoAmI`, einmal je Runner und
   nur bei Gebrauch abgefragt, etwa für `value` eines Lookup-Felds oder einen Assert auf `_ownerid_value`.
+  Das ist die Identität der CLI-Verbindung, nicht zwingend der im Browser angemeldete Benutzer aus dem
+  Anmeldezustand; den liefert im Browser `Xrm.Utility.getGlobalContext().userSettings.userId`.
 - **Übrig gebliebener Platzhalter = Step-Fehler** (`BrowserAction '<feld>': Platzhalter nicht
   aufgelöst: {…}`), bevor der Browser etwas tut. Gezählt wird jede Platzhalterform (gleiches Muster wie
   `PLACEHOLDER_UNKNOWN` im Validator), auch Tippfehler wie `{TIMESTMAP}`. In `expression` zählen nur

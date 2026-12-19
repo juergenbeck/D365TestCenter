@@ -915,6 +915,11 @@ public sealed class TestRunner
                         StepTrackRecord(step, ctx);
                         break;
 
+                    case "ASSOCIATERECORD":
+                    case "DISASSOCIATERECORD":
+                        StepAssociation(step, ctx);
+                        break;
+
                     case "WAITFORFIELDVALUE":
                         StepWaitForFieldValue(step, ctx);
                         break;
@@ -2201,6 +2206,8 @@ public sealed class TestRunner
         return action.Equals("CreateRecord", StringComparison.OrdinalIgnoreCase)
             || action.Equals("UpdateRecord", StringComparison.OrdinalIgnoreCase)
             || action.Equals("DeleteRecord", StringComparison.OrdinalIgnoreCase)
+            || action.Equals("AssociateRecord", StringComparison.OrdinalIgnoreCase)
+            || action.Equals("DisassociateRecord", StringComparison.OrdinalIgnoreCase)
             || action.Equals("ExecuteRequest", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -2228,6 +2235,10 @@ public sealed class TestRunner
                 break;
             case "DELETERECORD":
                 req = BuildDeleteRequestFromStep(step, ctx);
+                break;
+            case "ASSOCIATERECORD":
+            case "DISASSOCIATERECORD":
+                req = BuildAssociationRequest(step, ctx);
                 break;
             case "EXECUTEREQUEST":
                 req = BuildExecuteRequestFromStep(step, ctx, resolvedFields);
@@ -2365,6 +2376,68 @@ public sealed class TestRunner
         var entity = new Entity(entityName, recordId);
         ApplyFields(entity, resolvedFields, ctx, allowNull: true);
         return new UpdateRequest { Target = entity };
+    }
+
+    /// <summary>
+    /// AssociateRecord / DisassociateRecord: one Associate or Disassociate request for the
+    /// record named by recordRef ?? alias and all records in 'related' over 'relationship'.
+    /// Nothing is tracked: deleting a record removes its N:N rows, so the cleanup is not
+    /// affected by the association.
+    /// </summary>
+    private void StepAssociation(TestStep step, TestContext ctx)
+    {
+        var request = BuildAssociationRequest(step, ctx);
+        _service.Execute(request);
+        var (target, relationship, related) = request is AssociateRequest a
+            ? (a.Target, a.Relationship, a.RelatedEntities)
+            : (((DisassociateRequest)request).Target, ((DisassociateRequest)request).Relationship,
+               ((DisassociateRequest)request).RelatedEntities);
+        Log($"      {step.Action} [{target.LogicalName}] {target.Id} -- '{relationship.SchemaName}' -> " +
+            $"{related.Count} Datensatz/Datensätze ({string.Join(", ", related.Select(r => r.LogicalName + " " + r.Id))})");
+    }
+
+    internal OrganizationRequest BuildAssociationRequest(TestStep step, TestContext ctx)
+    {
+        var action = step.Action;
+        if (string.IsNullOrWhiteSpace(step.Relationship))
+            throw new InvalidOperationException($"{action} benötigt 'relationship' (Schemaname der Beziehung).");
+        if (step.Related == null || step.Related.Count == 0)
+            throw new InvalidOperationException($"{action} benötigt 'related' mit mindestens einem Alias.");
+
+        var targetRaw = step.RecordRef ?? step.Alias
+            ?? throw new InvalidOperationException($"{action} benötigt 'recordRef' oder 'alias'.");
+        var targetAlias = UnwrapRecordAlias(targetRaw);
+        var targetId = ctx.ResolveRecordId(targetAlias);
+        var targetEntity = step.Entity != null ? ResolveEntity(step.Entity) : ctx.ResolveRecordEntityName(targetAlias);
+
+        var related = new EntityReferenceCollection();
+        foreach (var raw in step.Related)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                throw new InvalidOperationException($"{action}: leerer Eintrag in 'related'.");
+            var alias = UnwrapRecordAlias(raw);
+            related.Add(new EntityReference(ctx.ResolveRecordEntityName(alias), ctx.ResolveRecordId(alias)));
+        }
+
+        var relationship = new Relationship(step.Relationship!.Trim());
+        // Self-referencing N:N (both sides the same table): the platform needs the role of the
+        // target, otherwise it rejects the request.
+        if (related.All(r => string.Equals(r.LogicalName, targetEntity, StringComparison.OrdinalIgnoreCase)))
+            relationship.PrimaryEntityRole = EntityRole.Referencing;
+
+        var target = new EntityReference(targetEntity, targetId);
+        return action.Equals("DisassociateRecord", StringComparison.OrdinalIgnoreCase)
+            ? new DisassociateRequest { Target = target, Relationship = relationship, RelatedEntities = related }
+            : new AssociateRequest { Target = target, Relationship = relationship, RelatedEntities = related };
+    }
+
+    /// <summary>"{RECORD:x}" -> "x", any other value unchanged (same unwrap as DeleteRecord).</summary>
+    private static string UnwrapRecordAlias(string value)
+    {
+        var v = value.Trim();
+        if (v.StartsWith("{RECORD:", StringComparison.OrdinalIgnoreCase) && v.EndsWith("}"))
+            return v.Substring("{RECORD:".Length, v.Length - "{RECORD:".Length - 1);
+        return v;
     }
 
     private DeleteRequest BuildDeleteRequestFromStep(TestStep step, TestContext ctx)
