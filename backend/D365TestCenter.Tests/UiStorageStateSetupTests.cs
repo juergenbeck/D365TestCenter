@@ -74,6 +74,46 @@ public sealed class UiStorageStateSetupTests
         Assert.False(StorageStateSetup.TryResolveEnvironment(org, [allow], out _));
     }
 
+    // --allow-host: exactly one full host per call, for orgs without a marker.
+    [Theory]
+    [InlineData("https://org37d765dc.crm17.dynamics.com", "org37d765dc.crm17.dynamics.com")]
+    [InlineData("https://ORG37D765DC.crm17.dynamics.com/main.aspx", " org37d765dc.CRM17.dynamics.com ")]
+    public void TryResolveEnvironment_AcceptsExactlyTheAllowedHost(string org, string allowHost)
+    {
+        Assert.True(StorageStateSetup.TryResolveEnvironment(org, null, out var umgebung, allowHost));
+        Assert.Equal("org37d765dc.crm17.dynamics.com", umgebung);
+    }
+
+    [Theory]
+    [InlineData("https://org37d765dc.crm17.dynamics.com", null)]
+    [InlineData("https://org37d765dc.crm17.dynamics.com", "")]
+    [InlineData("https://org37d765dc.crm17.dynamics.com", "org11111111.crm17.dynamics.com")]
+    [InlineData("https://org37d765dc.crm17.dynamics.com", "crm17.dynamics.com")]
+    [InlineData("https://org37d765dc.crm17.dynamics.com", "*.crm17.dynamics.com")]
+    [InlineData("https://org37d765dc.crm17.dynamics.com", "https://org37d765dc.crm17.dynamics.com")]
+    [InlineData("http://org37d765dc.crm17.dynamics.com", "org37d765dc.crm17.dynamics.com")]
+    [InlineData("https://org37d765dc.example.com", "org37d765dc.example.com")]
+    [InlineData("https://contoso-prod.crm4.dynamics.com", "contoso-prod.crm4.dynamics.com")]
+    [InlineData("https://contoso.crm4.dynamics.com", "contoso.crm4.dynamics.com.evil")]
+    [InlineData("https://live.crm4.dynamics.com", "live.crm4.dynamics.com")]
+    [InlineData("https://contoso-prd-eu.crm4.dynamics.com", "contoso-prd-eu.crm4.dynamics.com")]
+    [InlineData("https://production.crm4.dynamics.com", "production.crm4.dynamics.com")]
+    public void TryResolveEnvironment_AllowHost_RefusesEverythingElse(string org, string? allowHost)
+    {
+        Assert.False(StorageStateSetup.TryResolveEnvironment(org, null, out var umgebung, allowHost));
+        Assert.Equal(string.Empty, umgebung);
+    }
+
+    [Fact]
+    public void TryResolveEnvironment_AllowHost_DoesNotChangeMarkerRules()
+    {
+        Assert.True(StorageStateSetup.TryResolveEnvironment("https://contoso-dev.crm4.dynamics.com", null, out var dev,
+            "org37d765dc.crm17.dynamics.com"));
+        Assert.Equal("DEV", dev);
+        Assert.False(StorageStateSetup.TryResolveEnvironment("https://contoso.crm4.dynamics.com", ["uat"], out _,
+            "org37d765dc.crm17.dynamics.com"));
+    }
+
     [Fact]
     public async Task UiSetupHelp_ListsAllowEnvOption()
     {
@@ -99,6 +139,7 @@ public sealed class UiStorageStateSetupTests
 
         var help = output.ToString() + error.ToString();
         Assert.Contains("--allow-env", help);
+        Assert.Contains("--allow-host", help);
         Assert.DoesNotContain("DEV-only", help);
     }
 }

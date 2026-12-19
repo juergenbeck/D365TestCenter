@@ -7,7 +7,8 @@
     waits for manual login (MFA if needed), persists the storage-state.
 
     A hard guard is enforced inside the CLI: hosts with -dev. or -test. are
-    accepted, further environments only via -AllowEnv. Production is refused.
+    accepted, further environments only via -AllowEnv (marker) or -AllowHost
+    (exactly one full host). Production is refused.
 
 .PARAMETER Org
     Dataverse org URL, e.g. https://contoso-dev.crm4.dynamics.com
@@ -18,6 +19,10 @@
 
 .PARAMETER AllowEnv
     Additional non-production environment markers passed to --allow-env, e.g. "uat".
+
+.PARAMETER AllowHost
+    Exactly one full non-production host without a marker, passed to --allow-host,
+    e.g. "org37d765dc.crm17.dynamics.com". Hosts with prod, prd, production or live stay refused.
 
 .NOTES
     Pre-requisites:
@@ -32,7 +37,8 @@
 param(
     [Parameter(Mandatory)] [string]$Org,
     [string]$Output = "auth/storage-state.json",
-    [string[]]$AllowEnv = @()
+    [string[]]$AllowEnv = @(),
+    [string]$AllowHost = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -69,6 +75,7 @@ Write-Host ""
 Push-Location $cliProj
 try {
     $allowArgs = @($AllowEnv | ForEach-Object { "--allow-env"; $_ })
+    if ($AllowHost) { $allowArgs += @("--allow-host", $AllowHost) }
     dotnet $dll ui-setup --org $Org --output $Output @allowArgs
     $exitCode = $LASTEXITCODE
 } finally { Pop-Location }

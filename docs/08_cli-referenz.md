@@ -271,19 +271,24 @@ ADR-0006). Harter Umgebungs-Guard: Angenommen werden Hosts mit `-dev.` oder `-te
 `https://contoso-dev.crm4.dynamics.com`). Weitere Nicht-Produktionsumgebungen werden nur ausdrücklich je
 Aufruf per `--allow-env <marker>` geöffnet (wiederholbar, z.B. `--allow-env uat` für
 `contoso-uat.crm4.dynamics.com`). Die Marker `prod`, `prd`, `production` und `live` werden auch über
-`--allow-env` nie angenommen. Maßgeblich ist nur der Host; jede sonstige Adresse wird mit Exit-Code 2
-abgewiesen. Bei jeder Umgebung außer DEV erscheint vor dem Browserstart der Hinweis, dass das Projekt,
+`--allow-env` nie angenommen. Eine Umgebung ohne Marker im Host (etwa eine Testorganisation mit
+erzeugtem Namen wie `org37d765dc.crm17.dynamics.com`) wird per `--allow-host <host>` geöffnet: genau ein
+vollständiger Host je Aufruf, ohne Schema, Pfad oder Platzhalter, nur `https` und nur `*.dynamics.com`;
+enthält ein Teil des Hosts (durch Punkt oder Bindestrich getrennt) `prod`, `prd`, `production` oder
+`live`, bleibt er auch dann gesperrt. Maßgeblich ist nur der Host; jede sonstige Adresse wird mit
+Exit-Code 2 abgewiesen. Bei jeder Umgebung außer DEV erscheint vor dem Browserstart der Hinweis, dass das Projekt,
 das die Tests beauftragt, regelt, welche Lese- und Schreibschritte dort zulässig sind; der
 Anmeldezustand erweitert den beauftragten Testumfang nicht.
 
 ```
-ui-setup --org <url> [--output <pfad>] [--allow-env <marker>]...
+ui-setup --org <url> [--output <pfad>] [--allow-env <marker>]... [--allow-host <host>]
 ```
 
 | Option | Default | Beschreibung |
 |---|---|---|
 | `--output` | `auth/storage-state.json` | Ausgabepfad des Storage-State-JSON (in `.gitignore` halten) |
 | `--allow-env` | - | Zusätzlicher Marker einer Nicht-Produktionsumgebung (nur Buchstaben und Ziffern, z.B. `uat` für Hosts mit `-uat.`); wiederholbar |
+| `--allow-host` | - | Genau ein vollständiger Host einer Nicht-Produktionsumgebung ohne Marker, z.B. `org37d765dc.crm17.dynamics.com`; muss dem Host von `--org` gleichen (Groß- und Kleinschreibung egal), nicht wiederholbar |
 
 Der erzeugte State wird danach an `run --browser-state <pfad>` übergeben.
 

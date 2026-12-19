@@ -14,11 +14,13 @@ namespace D365TestCenter.Cli.UiAutomation;
 /// accepted by default. Further environments are opened explicitly per call via
 /// --allow-env (e.g. --allow-env uat for "contoso-uat.crm4.dynamics.com"), so the
 /// decision which environment may carry a login state stays with the project
-/// that runs the tests. Every other host (PROD in particular) is refused.
+/// that runs the tests. A host without a marker (e.g. a trial org with a generated
+/// name such as "org37d765dc.crm17.dynamics.com") is opened per call via --allow-host
+/// with its exact host name. Every other host (PROD in particular) is refused.
 /// </summary>
 public static class StorageStateSetup
 {
-    public static async Task<int> RunAsync(string org, string output, string[]? allowEnv = null)
+    public static async Task<int> RunAsync(string org, string output, string[]? allowEnv = null, string? allowHost = null)
     {
         if (string.IsNullOrWhiteSpace(org))
         {
@@ -26,10 +28,11 @@ public static class StorageStateSetup
             return 1;
         }
 
-        if (!TryResolveEnvironment(org, allowEnv, out var umgebung))
+        if (!TryResolveEnvironment(org, allowEnv, out var umgebung, allowHost))
         {
             Console.Error.WriteLine($"FEHLER: --org '{org}' ist keine zugelassene Nicht-Produktions-URL.");
-            Console.Error.WriteLine("Zugelassen sind Hosts mit '-dev.' oder '-test.' sowie per --allow-env freigegebene Umgebungen.");
+            Console.Error.WriteLine("Zugelassen sind Hosts mit '-dev.' oder '-test.', per --allow-env freigegebene Umgebungen " +
+                "und genau der per --allow-host genannte Host (*.dynamics.com, ohne prod, prd, production, live).");
             return 2;
         }
 
@@ -124,7 +127,8 @@ public static class StorageStateSetup
     // Never accepted via --allow-env: a login state for production is out of scope.
     private static readonly HashSet<string> ProductionMarkers = ["prod", "prd", "production", "live"];
 
-    internal static bool TryResolveEnvironment(string org, IEnumerable<string>? allowEnv, out string umgebung)
+    internal static bool TryResolveEnvironment(string org, IEnumerable<string>? allowEnv, out string umgebung,
+        string? allowHost = null)
     {
         umgebung = string.Empty;
         if (string.IsNullOrWhiteSpace(org)) return false;
@@ -133,6 +137,12 @@ public static class StorageStateSetup
         // must not open the guard for a PROD host.
         if (!Uri.TryCreate(org, UriKind.Absolute, out var uri)) return false;
         var host = uri.Host + ".";
+
+        if (IsExplicitlyAllowedHost(uri, allowHost))
+        {
+            umgebung = uri.Host.ToLowerInvariant();
+            return true;
+        }
 
         var markers = (allowEnv ?? [])
             .Select(m => m.Trim().ToLowerInvariant())
@@ -149,6 +159,28 @@ public static class StorageStateSetup
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// --allow-host: exactly one full host, compared with the host of --org
+    /// (case-insensitive, no wildcard, no scheme, path or port). Only https and
+    /// Dataverse hosts (*.dynamics.com) qualify, and a host carrying a production
+    /// marker as a hyphen-separated part of any label (e.g. "contoso-prod",
+    /// "live.crm4") stays refused even when named.
+    /// </summary>
+    internal static bool IsExplicitlyAllowedHost(Uri org, string? allowHost)
+    {
+        if (string.IsNullOrWhiteSpace(allowHost)) return false;
+        var wanted = allowHost!.Trim().ToLowerInvariant();
+        if (wanted.Any(c => !(char.IsLetterOrDigit(c) || c == '-' || c == '.'))) return false;
+        if (!string.Equals(org.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+
+        var host = org.Host.ToLowerInvariant();
+        if (!string.Equals(host, wanted, StringComparison.Ordinal)) return false;
+        if (!host.EndsWith(".dynamics.com", StringComparison.Ordinal)) return false;
+
+        var parts = host.Split('.').SelectMany(label => label.Split('-'));
+        return !parts.Any(ProductionMarkers.Contains);
     }
 
     /// <summary>

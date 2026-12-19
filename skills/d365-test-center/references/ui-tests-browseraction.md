@@ -36,13 +36,17 @@ speichert Cookies und localStorage als Storage-State-JSON (Lebensdauer rund 24 h
 | `-Org` | Pflicht (CLI: `--org`) |
 | `-Output` | Default `auth/storage-state.json` (relativ zum CLI-Arbeitsverzeichnis oder absolut) |
 | `-AllowEnv` | zusätzliche Umgebungsmarker, je Marker ein `--allow-env <marker>` an die CLI |
+| `-AllowHost` | genau ein vollständiger Host ohne Marker (CLI: `--allow-host`), etwa `org37d765dc.crm17.dynamics.com` |
 | Ohne Zusatz zugelassen | Hosts mit `-dev.` oder `-test.` |
 | Nie zulassbar | Produktionsmarker `prod`, `prd`, `production`, `live` |
 
 Harte Sperre in `StorageStateSetup.TryResolveEnvironment`: Geprüft wird nur der Host (ein Marker in Pfad oder
 Query öffnet nichts), und zwar als `-<marker>.`. Ein Host `-perftest.` enthält `-test.` also nicht und bleibt
 gesperrt, bis `perftest` ausdrücklich freigegeben ist. Welche Umgebungen ein Projekt freigibt, entscheidet das
-Projekt, nicht das Produkt. Für jede Umgebung außer DEV zeigt die CLI vor dem Browserstart einen Hinweis: die
+Projekt, nicht das Produkt. Eine Umgebung ohne Marker im Host (Testorganisation mit erzeugtem Namen) öffnet
+`--allow-host <host>` (`StorageStateSetup.IsExplicitlyAllowedHost`): genau dieser Host, gleich dem Host von
+`--org`, nur `https` und `*.dynamics.com`, ohne Platzhalter; ein Teil des Hosts gleich `prod`, `prd`,
+`production` oder `live` (getrennt durch Punkt oder Bindestrich) bleibt gesperrt. Für jede Umgebung außer DEV zeigt die CLI vor dem Browserstart einen Hinweis: die
 zulässigen Lese- und Schreibschritte regelt das beauftragende Projekt, der Anmeldezustand erweitert den
 Testumfang nicht. Fehlercodes: 1 bei fehlendem `--org`, 2 bei nicht zugelassenem Host.
 

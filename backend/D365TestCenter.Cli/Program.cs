@@ -333,13 +333,15 @@ public static class Program
 
         // ── ui-setup command (ADR-0006) ──────────────────────────
         var uiSetupCommand = new Command("ui-setup",
-            "Create a Playwright storage-state by interactive login for non-production UI tests (hosts with -dev. or -test., more via --allow-env).");
+            "Create a Playwright storage-state by interactive login for non-production UI tests (hosts with -dev. or -test., more via --allow-env or --allow-host).");
         uiSetupCommand.AddOption(orgOption);
         uiSetupCommand.AddOption(new Option<string>("--output", () => "auth/storage-state.json",
             "Output path for the storage-state JSON"));
         uiSetupCommand.AddOption(new Option<string[]>("--allow-env",
             "Additional non-production environment marker, e.g. 'uat' for contoso-uat.crm4.dynamics.com (repeatable)."));
-        uiSetupCommand.Handler = CommandHandler.Create<string, string, string[]>(
+        uiSetupCommand.AddOption(new Option<string>("--allow-host",
+            "Exactly one full non-production Dataverse host without an environment marker, e.g. 'org37d765dc.crm17.dynamics.com'. Hosts with prod, prd, production or live stay refused."));
+        uiSetupCommand.Handler = CommandHandler.Create<string, string, string[], string>(
             D365TestCenter.Cli.UiAutomation.StorageStateSetup.RunAsync);
         rootCommand.AddCommand(uiSetupCommand);
 
