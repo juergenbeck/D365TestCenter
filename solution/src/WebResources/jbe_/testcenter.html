@@ -3750,7 +3750,8 @@ const AliasAutocomplete = {
             "TIMESTAMP", "TIMESTAMP_COMPACT", "TIMESTAMP_ISO",
             "TIMESTAMP_PLUS_1H", "TIMESTAMP_PLUS_2H", "TIMESTAMP_PLUS_1D",
             "TIMESTAMP_MINUS_30M", "TIMESTAMP_MINUS_1H", "TIMESTAMP_MINUS_2H",
-            "TIMESTAMP_MINUS_3H", "TIMESTAMP_MINUS_1D", "NOW_UTC", "NOW_MINUS_1H"];
+            "TIMESTAMP_MINUS_3H", "TIMESTAMP_MINUS_1D", "NOW_UTC", "NOW_MINUS_1H",
+            "ORG_URL", "CURRENT_USER_ID"];
         for (const sp of sysPlaceholders) {
             if (sp.toLowerCase().includes(partial)) result.push({ text: sp, category: "System" });
         }

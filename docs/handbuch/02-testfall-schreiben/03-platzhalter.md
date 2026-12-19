@@ -16,6 +16,8 @@ Namen. Ohne Platzhalter könntest du nur statische Tests schreiben.
 | `{alias.id}` | GUID eines per Alias registrierten Records |
 | `{alias.fields.xxx}` | Feldwert eines Alias-Records (Datum als ISO-8601 `2026-10-11T15:34:33.0000000Z`, Zahlen mit Dezimalpunkt, unabhängig von der Spracheinstellung) |
 | `{RECORD:alias}` | Ebenfalls GUID, aber für `recordRef` und Filter-Werte |
+| `{ORG_URL}` | Organisationsadresse der Verbindung ohne Schrägstrich am Ende, etwa `https://contoso.crm4.dynamics.com` (nur im CLI-Pfad) |
+| `{CURRENT_USER_ID}` | GUID des angemeldeten Benutzers (`systemuserid` aus WhoAmI) |
 | `{GENERATED:firstname}` | Zufallsname mit "JBE Test"-Prefix |
 | `{GENERATED:lastname}` | Zufallsname |
 | `{GENERATED:email}` | Zufallsmail @example.com |
@@ -123,6 +125,37 @@ oder per `columns` zurückgelesen worden sein:
 
 Danach ist `{con.fields.contactnumber}` die Server-generierte AutoNumber.
 
+## Verbindung: ORG_URL und CURRENT_USER_ID
+
+`{ORG_URL}` ist die Adresse, mit der der Lauf verbunden ist (`--org` der CLI),
+ohne Schrägstrich am Ende. Ein Pack muss die Umgebung damit nicht mehr
+ausschreiben und läuft unverändert auf Test und Abnahme:
+
+```json
+{ "action": "BrowserAction", "operation": "navigate",
+  "url": "{ORG_URL}/main.aspx?pagetype=entityrecord&etn=account&id={acc.id}" }
+```
+
+`{ORG_URL}` kennt nur der CLI-Pfad. Im Plugin-Pfad (Custom API, CRUD-Trigger)
+ist die Adresse nicht bekannt; ein Schritt, der `{ORG_URL}` dort verwendet,
+endet mit einem Fehler statt mit einer falschen Adresse.
+
+`{CURRENT_USER_ID}` ist die GUID des angemeldeten Benutzers, gelesen per
+`WhoAmI` beim ersten Gebrauch und für den Lauf gemerkt. Damit lassen sich
+Lookups auf `systemuser` setzen oder prüfen, ohne eine Benutzer-GUID im Pack:
+
+```json
+"fields": { "ownerid@odata.bind": "/systemusers({CURRENT_USER_ID})" }
+```
+
+```json
+{ "action": "Assert", "target": "Record", "recordRef": "{RECORD:acc}",
+  "field": "_ownerid_value", "operator": "equals", "value": "{CURRENT_USER_ID}" }
+```
+
+Im CLI-Pfad ist das der Benutzer oder Service Principal der Verbindung, im
+Plugin-Pfad der Benutzer, unter dem das Plugin läuft.
+
 ## GENERATED-Platzhalter
 
 Für realistisch wirkende, aber als Test erkennbare Testdaten.
@@ -163,7 +196,42 @@ description:    "Erzeugt von Test {alias_if_exists} am 2026-04-24T11:45:32Z"
 ```
 
 Wenn ein Platzhalter nicht aufgelöst werden kann (z.B. `{alias_if_exists}`
-ist ein Tippfehler), bleibt er **wörtlich** im String stehen.
+ist ein Tippfehler), bleibt er in Daten-Schritten **wörtlich** im String
+stehen; `validate --pack` meldet ihn als `PLACEHOLDER_UNKNOWN`. In
+`BrowserAction`-Schritten ist er dagegen ein Fehler des Schritts (nächster
+Abschnitt).
+
+## Platzhalter in BrowserAction-Schritten
+
+In UI-Schritten löst der Runner Platzhalter in `url`, `expression`, `value`,
+`selector`, `fallbackSelector`, `waitForSelector` und `name` auf, bevor der
+Browser den Schritt ausführt. So springt ein UI-Fall zu dem Datensatz, den ein
+`CreateRecord` eben angelegt hat:
+
+```json
+{ "stepNumber": 1, "action": "CreateRecord", "entity": "accounts", "alias": "acc",
+  "fields": { "name": "JBE Test {TIMESTAMP}" } },
+{ "stepNumber": 2, "action": "BrowserAction", "operation": "navigate",
+  "url": "{ORG_URL}/main.aspx?pagetype=entityrecord&etn=account&id={acc.id}",
+  "waitForSelector": "[data-id='header_title']" }
+```
+
+Bleibt nach der Auflösung ein Platzhalter übrig (unbekannter Alias, fehlende
+Datenzeile, Tippfehler wie `{TIMESTMAP}`), bricht der Schritt mit
+`BrowserAction '<feld>': Platzhalter nicht aufgelöst` ab, bevor der Browser
+etwas tut. Eine wörtliche `{acc.id}` in der Adresse würde sonst eine falsche
+Seite öffnen und still etwas anderes prüfen.
+
+In `expression` (JavaScript) zählen dabei nur Platzhalter in bekannter Form
+(`{acc.id}`, `{RECORD:acc}`, `{TIMESTAMP}`, ...); Code wie `({a}).a` oder
+`() => { return 1; }` bleibt unverändert, ebenso ein Template-Literal wie
+`` `${el.id}` ``. Vorsicht nur, wenn eine JavaScript-Variable so heißt wie ein
+Alias des Tests: dann ersetzt der Runner `{alias.id}` auch im Template-Literal.
+
+In `value`, `selector`, `fallbackSelector`, `waitForSelector` und `name` gilt
+jede Platzhalterform als Platzhalter. Ein Freitext wie `Preis {netto}` in
+`value` ist dort deshalb ein Fehler des Schritts. Die übrigen Felder (`caption`,
+`highlightFields`, `hideSelectors`) werden nicht aufgelöst.
 
 ## Platzhalter in Filtern
 
@@ -186,6 +254,10 @@ Platzhalter:
   Für aktuelle Werte: `RetrieveRecord` einschieben.
 - **Verschachtelte Platzhalter**: `{alias.{name_var}.id}`, nicht
   unterstützt.
+- **`{ORG_URL}` im Plugin-Pfad**: die Organisationsadresse kennt nur der
+  CLI-Pfad, im Plugin-Pfad endet der Schritt mit einem Fehler.
+- **Platzhalter in `caption`, `highlightFields`, `hideSelectors`** einer
+  BrowserAction: werden nicht aufgelöst.
 - **In Zahlen-Feldern**: `"numberofemployees": "{TIMESTAMP_COMPACT}"` geht
   nicht, weil das Feld eine echte Zahl erwartet, und Platzhalter produzieren
   Strings. Workaround: hardcode die Zahl oder nutze `columns` für
@@ -203,6 +275,9 @@ Platzhalter:
 |  {acc.id}                -> GUID von Alias 'acc'          |
 |  {acc.fields.name}       -> Feldwert 'name' von 'acc'     |
 |  {RECORD:acc}            -> GUID von Alias 'acc'          |
+|                                                           |
+|  {ORG_URL}               -> https://contoso.crm4...com    |
+|  {CURRENT_USER_ID}       -> GUID des Benutzers (WhoAmI)   |
 |                                                           |
 |  {GENERATED:firstname}   -> JBE Test Anna                 |
 |  {GENERATED:email}       -> anna@example.com              |

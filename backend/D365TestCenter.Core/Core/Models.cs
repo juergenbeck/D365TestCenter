@@ -188,6 +188,10 @@ public sealed class FilterCondition
 /// </summary>
 public sealed class TestStep
 {
+    /// <summary>Member-wise copy, used to resolve placeholders without changing the definition
+    /// (the same step object runs again for each data row).</summary>
+    public TestStep ShallowCopy() => (TestStep)MemberwiseClone();
+
     [JsonProperty("stepNumber")]
     public int StepNumber { get; set; }
 
@@ -741,6 +745,21 @@ public sealed class TestContext
     /// </summary>
     public Dictionary<string, Dictionary<string, object?>> OutputAliases { get; set; }
         = new Dictionary<string, Dictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Organization URL of the connection, without a trailing slash, for {ORG_URL}
+    /// (e.g. "https://contoso.crm4.dynamics.com"). Set by the runner from
+    /// <see cref="TestRunner.OrganizationUrl"/>; null where the caller does not know it
+    /// (plugin paths). A {ORG_URL} without a value is an error, not a literal.
+    /// </summary>
+    public string? OrganizationUrl { get; set; }
+
+    /// <summary>
+    /// Returns the id of the signed-in user (WhoAmI) for {CURRENT_USER_ID}. Called only when
+    /// the placeholder occurs; the runner caches the value per run. Null: no provider, the
+    /// placeholder is then an error.
+    /// </summary>
+    public Func<Guid>? CurrentUserIdProvider { get; set; }
 
     /// <summary>Sucht eine Record-ID über das Records-Registry.</summary>
     public Guid ResolveRecordId(string alias)

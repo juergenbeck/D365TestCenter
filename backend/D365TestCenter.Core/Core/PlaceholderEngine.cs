@@ -37,6 +37,7 @@ public sealed class PlaceholderEngine
     {
         "TESTID", "PREFIX", "TIMESTAMP", "TIMESTAMP_COMPACT", "TIMESTAMP_ISO",
         "GUID", "NOW_UTC", "NOW_MINUS_1H", "CONTACT_ID", "ACCOUNT_ID",
+        "ORG_URL", "CURRENT_USER_ID",
     };
 
     private static readonly HashSet<string> StaticPlaceholderSet =
@@ -64,6 +65,29 @@ public sealed class PlaceholderEngine
             || IsFullMatch(OutputAliasPattern, token)
             || IsFullMatch(AliasFieldPattern, token)
             || IsFullMatch(AliasIdPattern, token);
+    }
+
+    // Placeholder shape, the same as the pack validator's PLACEHOLDER_UNKNOWN token: a name
+    // that starts with a letter or underscore, optional '.'/':' segments, optional [type=x].
+    private static readonly Regex PlaceholderShapePattern = new(
+        @"\{[A-Za-z_]\w*(?:[.:]\w*)*(?:\[type=\w+\])?\}", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Placeholder tokens left in an already resolved string. With
+    /// <paramref name="knownShapesOnly"/> false every placeholder-shaped token counts (a
+    /// typo such as '{TIMESTMAP}' as well as an unknown alias in '{rec.id}'); with true only
+    /// tokens <see cref="IsKnownPlaceholder"/> accepts and not preceded by '$', for JavaScript
+    /// where '({x})' is code and '${el.id}' is a template literal.
+    /// Used where a literal placeholder would silently test something else (BrowserAction).
+    /// </summary>
+    public static IReadOnlyList<string> FindUnresolvedTokens(string? resolved, bool knownShapesOnly)
+    {
+        if (string.IsNullOrEmpty(resolved)) return Array.Empty<string>();
+        return PlaceholderShapePattern.Matches(resolved!).Cast<Match>()
+            .Where(m => !knownShapesOnly || (IsKnownPlaceholder(m.Value) && (m.Index == 0 || resolved![m.Index - 1] != '$')))
+            .Select(m => m.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 
     private static bool IsFullMatch(Regex pattern, string token)
@@ -106,6 +130,25 @@ public sealed class PlaceholderEngine
             .Replace("{GUID}", Guid.NewGuid().ToString("N").Substring(0, 8))
             .Replace("{NOW_UTC}", now.ToString("O"))
             .Replace("{NOW_MINUS_1H}", now.AddHours(-1).ToString("O"));
+
+        // {ORG_URL}: organization URL of the connection, no trailing slash, so a pack writes
+        // "{ORG_URL}/main.aspx?...". {CURRENT_USER_ID}: id of the signed-in user (WhoAmI),
+        // fetched only when the token occurs. Missing value -> error, never a literal.
+        if (result.Contains("{ORG_URL}"))
+        {
+            if (string.IsNullOrWhiteSpace(ctx.OrganizationUrl))
+                throw new InvalidOperationException(
+                    "Platzhalter '{ORG_URL}': Die Organisationsadresse ist in diesem Ausführungspfad nicht bekannt " +
+                    "(nur der CLI-Pfad setzt sie aus --org).");
+            result = result.Replace("{ORG_URL}", ctx.OrganizationUrl!.Trim().TrimEnd('/'));
+        }
+        if (result.Contains("{CURRENT_USER_ID}"))
+        {
+            if (ctx.CurrentUserIdProvider == null)
+                throw new InvalidOperationException(
+                    "Platzhalter '{CURRENT_USER_ID}': Kein WhoAmI-Zugang in diesem Kontext.");
+            result = result.Replace("{CURRENT_USER_ID}", ctx.CurrentUserIdProvider().ToString());
+        }
 
         // {TIMESTAMP_MINUS_<n><M|H|D>} / {TIMESTAMP_PLUS_<n><M|H|D>}: relative time stamp in the
         // same format as {TIMESTAMP}, anchored on the same 'now'. The former fixed names

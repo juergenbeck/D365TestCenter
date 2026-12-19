@@ -151,6 +151,10 @@ public sealed class TestCenterOrchestrator
     /// </summary>
     public bool AllowAsyncOperationPolling { get; set; }
 
+    /// <summary>Organization URL for the {ORG_URL} placeholder, passed to the TestRunner.
+    /// Only the CLI run path sets it (from --org).</summary>
+    public string? OrganizationUrl { get; set; }
+
     /// <summary>
     /// Führt einen kompletten Testlauf aus: Legt einen TestRun-Record an,
     /// lädt Tests, führt sie aus, schreibt Ergebnisse.
@@ -306,7 +310,8 @@ public sealed class TestCenterOrchestrator
         {
             KeepRecords = keepRecords,
             CaptureRecordNames = CaptureRecordNames,
-            AllowAsyncOperationPolling = AllowAsyncOperationPolling
+            AllowAsyncOperationPolling = AllowAsyncOperationPolling,
+            OrganizationUrl = OrganizationUrl
         };
 
         // Live-Progress pro Testfall: Konsolen-/fulllog-Zeile plus leichtgewichtiges

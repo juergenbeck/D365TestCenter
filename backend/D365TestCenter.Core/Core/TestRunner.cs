@@ -59,6 +59,26 @@ public sealed class TestRunner
     public bool AllowAsyncOperationPolling { get; set; }
 
     /// <summary>
+    /// Organization URL of the connection for the {ORG_URL} placeholder. Only the CLI path
+    /// sets it (from --org); elsewhere {ORG_URL} is an error of the step that uses it.
+    /// </summary>
+    public string? OrganizationUrl { get; set; }
+
+    // {CURRENT_USER_ID}: WhoAmI once per runner, only when a step uses the placeholder.
+    private Guid? _currentUserId;
+
+    internal Guid GetCurrentUserId()
+    {
+        if (_currentUserId.HasValue) return _currentUserId.Value;
+        var response = _service.Execute(new WhoAmIRequest());
+        if (response?.Results == null || !response.Results.Contains("UserId") || !(response.Results["UserId"] is Guid id) || id == Guid.Empty)
+            throw new InvalidOperationException(
+                "Platzhalter '{CURRENT_USER_ID}': WhoAmI hat keine UserId geliefert.");
+        _currentUserId = id;
+        return id;
+    }
+
+    /// <summary>
     /// Wartefunktion für die Folgeversuche und Folgerunden beim Löschen (Millisekunden). Standard ist
     /// <see cref="System.Threading.Thread.Sleep(int)"/>; Tests ersetzen sie, um Wartezeiten ohne echtes
     /// Warten auf die Millisekunde zu prüfen (ADR-2026-11-29-0557).
@@ -523,7 +543,13 @@ public sealed class TestRunner
                 return tcResult;
             }
 
-            ctx = new TestContext { TestStartUtc = testStartUtc, TestId = tc.Id };
+            ctx = new TestContext
+            {
+                TestStartUtc = testStartUtc,
+                TestId = tc.Id,
+                OrganizationUrl = OrganizationUrl,
+                CurrentUserIdProvider = GetCurrentUserId
+            };
             ctx.CurrentDataRow = dataRow;
 
             Log("  Teststeps ausführen...");
@@ -969,12 +995,16 @@ public sealed class TestRunner
                         else
                         {
                             Log($"      BrowserAction operation={step.Operation ?? "?"}");
+                            // Placeholders are resolved on a copy before the executor sees the
+                            // step, so the definition stays intact for the next data row. Outside
+                            // the try: a resolution error has no browser diagnostics of its own.
+                            var resolvedStep = ResolveBrowserActionStep(step, ctx);
                             try
                             {
                                 // Async-over-sync because TestRunner is sync-by-design (Plugin-compatible).
                                 // The BrowserActionExecutor manages browser lifecycle internally and yields
                                 // quickly between operations.
-                                _browser.ExecuteAsync(step, ctx).GetAwaiter().GetResult();
+                                _browser.ExecuteAsync(resolvedStep, ctx).GetAwaiter().GetResult();
                             }
                             catch
                             {
@@ -1186,6 +1216,39 @@ public sealed class TestRunner
                 $"condition: Platzhalter nicht aufgelöst: '{raw}' -> '{resolved}'. " +
                 "Ein unbekannter oder falsch geschriebener Alias macht den Vergleich sonst " +
                 "still falsch (ADR-0011: kein falsch-grüner Skip durch Alias-Tippfehler).");
+        return resolved;
+    }
+
+    /// <summary>
+    /// Resolves placeholders in the BrowserAction fields url, expression, value, selector,
+    /// fallbackSelector, waitForSelector and name on a copy of the step. A placeholder left
+    /// after resolution (unknown alias, typo, missing data row) is an error of the step: a
+    /// literal '{rec.id}' in a URL would otherwise open a wrong page and test something else.
+    /// In the JavaScript expression only known placeholder shapes count, because '({x})' is
+    /// code there.
+    /// </summary>
+    internal TestStep ResolveBrowserActionStep(TestStep step, TestContext ctx)
+    {
+        var copy = step.ShallowCopy();
+        copy.Url = ResolveBrowserField("url", step.Url, ctx, knownShapesOnly: false);
+        copy.Expression = ResolveBrowserField("expression", step.Expression, ctx, knownShapesOnly: true);
+        copy.Value = ResolveBrowserField("value", step.Value, ctx, knownShapesOnly: false);
+        copy.Selector = ResolveBrowserField("selector", step.Selector, ctx, knownShapesOnly: false);
+        copy.FallbackSelector = ResolveBrowserField("fallbackSelector", step.FallbackSelector, ctx, knownShapesOnly: false);
+        copy.WaitForSelector = ResolveBrowserField("waitForSelector", step.WaitForSelector, ctx, knownShapesOnly: false);
+        copy.Name = ResolveBrowserField("name", step.Name, ctx, knownShapesOnly: false);
+        return copy;
+    }
+
+    private string? ResolveBrowserField(string field, string? raw, TestContext ctx, bool knownShapesOnly)
+    {
+        if (string.IsNullOrEmpty(raw)) return raw;
+        var resolved = _placeholderEngine.Resolve(raw!, ctx);
+        var left = PlaceholderEngine.FindUnresolvedTokens(resolved, knownShapesOnly);
+        if (left.Count > 0)
+            throw new InvalidOperationException(
+                $"BrowserAction '{field}': Platzhalter nicht aufgelöst: {string.Join(", ", left)} " +
+                $"(Wert '{raw}'). Alias, Datenzeile oder Schreibweise prüfen.");
         return resolved;
     }
 

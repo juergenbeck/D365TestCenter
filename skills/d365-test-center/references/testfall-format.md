@@ -670,6 +670,15 @@ Anwendung im Handbuch: `docs/handbuch/02-testfall-schreiben/09-negative-path.md`
 | `{alias.fields.xxx}` | Feldwert eines Alias-Records |
 | `{alias.outputs.xxx}` (v5.3.5) | OrganizationResponse-Wert aus ExecuteRequest mit `outputAlias` |
 | `{alias.outputs.xxx[type=Y]}` (v5.3.5) | EntityReferenceCollection-Filter (z.B. CreatedEntityReferences) |
+| `{ORG_URL}` | Organisationsadresse der Verbindung (`--org`) ohne Schrägstrich am Ende; nur im CLI-Pfad, im Plugin-Pfad Step-Fehler |
+| `{CURRENT_USER_ID}` | GUID des angemeldeten Benutzers per `WhoAmI` (einmal je Lauf, nur bei Gebrauch); für Lookups und Asserts auf `systemuser` |
+
+**BrowserAction:** In `url`, `expression`, `value`, `selector`, `fallbackSelector`, `waitForSelector`
+und `name` löst der Runner alle Platzhalter vor der Ausführung auf (auf einer Kopie des Steps, die
+Definition bleibt für die nächste Datenzeile unverändert). Ein übrig gebliebener Platzhalter ist dort
+ein **Step-Fehler**, kein Literal; in `expression` zählen nur bekannte Platzhalterformen, damit
+JavaScript wie `({a}).a` Code bleibt. Detail: `ui-tests-browseraction.md`, Abschnitt
+„Platzhalter in BrowserAction“.
 
 **Platzhalter-Auflösung: verifiziertes Engine-Verhalten (S43, `PlaceholderEngine.cs`).** Zwei
 Fallstricke, die bei `condition`-/Assert-Vergleichen auf gelesene Feldwerte zählen:
@@ -681,7 +690,8 @@ Fallstricke, die bei `condition`-/Assert-Vergleichen auf gelesene Feldwerte zäh
   **`"True"`/`"False"` (Großschreibung)**, die beiden anderen `"true"`/`"false"`. Konsequenz:
   Vergleiche auf gelesene Boolean-Felder **müssen case-insensitiv** sein (die Assert-Operatoren
   `Equals`/`NotEquals` sind es). Ein case-sensitiver Eigenvergleich gegen `"true"` schlägt fehl.
-- **Unbekannter Alias wirft NICHT, er bleibt wörtlich stehen.** `{xyz.fields.f}` mit unbekanntem Alias
+- **Unbekannter Alias wirft NICHT, er bleibt wörtlich stehen** (außer in BrowserAction-Feldern und
+  `condition`, dort Step-Fehler). `{xyz.fields.f}` mit unbekanntem Alias
   `xyz` lässt den Platzhalter **unverändert** im String (kein Fehler). Nur ein **bekannter** Alias mit
   nicht-geladenem Feld (oder Alias in `Records`, aber nicht in `FoundRecords`) wirft. Konsequenz: ein
   **Tippfehler im Alias** wird nicht als Fehler erkannt -- der Literaltext fließt in den Vergleich und

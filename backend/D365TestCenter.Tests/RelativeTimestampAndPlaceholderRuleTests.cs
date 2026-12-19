@@ -134,7 +134,8 @@ public class RelativeTimestampAndPlaceholderRuleTests
     /// <summary>
     /// Drift guard: every static name the engine declares really resolves, so the
     /// validator never accepts a name that would stay a literal. {CONTACT_ID} and
-    /// {ACCOUNT_ID} need a registered record and are excluded here.
+    /// {ACCOUNT_ID} need a registered record and are excluded here; {ORG_URL} and
+    /// {CURRENT_USER_ID} get the connection values the runner sets.
     /// </summary>
     [Fact]
     public void EveryStaticName_IsReplacedByResolve()
@@ -142,7 +143,10 @@ public class RelativeTimestampAndPlaceholderRuleTests
         foreach (var name in PlaceholderEngine.StaticPlaceholderNames.Where(n => n is not ("CONTACT_ID" or "ACCOUNT_ID")))
         {
             var token = "{" + name + "}";
-            Assert.DoesNotContain(token, _engine.Resolve(token, Ctx()));
+            var ctx = Ctx();
+            ctx.OrganizationUrl = "https://contoso.crm4.dynamics.com";
+            ctx.CurrentUserIdProvider = () => Guid.NewGuid();
+            Assert.DoesNotContain(token, _engine.Resolve(token, ctx));
         }
     }
 

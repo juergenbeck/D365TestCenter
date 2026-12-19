@@ -218,8 +218,11 @@ public sealed class PackValidator : IPackValidator
     }
 
     /// <summary>
-    /// Step-level keys whose values the engine never runs through <see cref="PlaceholderEngine"/>:
-    /// a JavaScript expression for BrowserAction evaluate. Inline documentation keys (same
+    /// Step-level keys this rule does not scan: the JavaScript expression of a BrowserAction
+    /// evaluate. The runner resolves placeholders there too, but code such as '({a})' has the
+    /// placeholder shape, so an unknown token cannot be told from code; the runner fails the step
+    /// on a leftover known-shape placeholder instead (TestRunner.ResolveBrowserActionStep).
+    /// Inline documentation keys (same
     /// allowlist as STEP_KEY_UNKNOWN) are skipped at step level too, and messageMatches only
     /// directly under expectException (it is a regex). Exclusions are bound to these model
     /// paths only: the same names inside 'fields' or other payload stay checked.

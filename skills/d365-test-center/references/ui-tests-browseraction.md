@@ -76,6 +76,33 @@ Verifizierte Eigenschaften (aus dem Skript-Code, nicht aus Doku abgeleitet):
 | Exit `1` | Mindestens ein Smoke ROT nach allen Versuchen (Deploy muss abbrechen) |
 | Exit `2` | Setup-Fehler (Storage-State fehlt, Cli-DLL fehlt, ClientSecret leer) |
 
+### Platzhalter in BrowserAction
+
+`TestRunner.ResolveBrowserActionStep` löst vor dem Aufruf des Executors die Platzhalter in `url`,
+`expression`, `value`, `selector`, `fallbackSelector`, `waitForSelector` und `name` über die
+`PlaceholderEngine` auf, auf einer Kopie des Steps (die Definition bleibt für die nächste Datenzeile
+unverändert). Damit springt ein UI-Fall zu einem eben angelegten Datensatz, ohne die Umgebung im Pack
+auszuschreiben:
+
+```json
+{ "action": "BrowserAction", "operation": "navigate",
+  "url": "{ORG_URL}/main.aspx?pagetype=entityrecord&etn=account&id={acc.id}",
+  "waitForSelector": "[data-id='header_title']" }
+```
+
+- **`{ORG_URL}`**: Organisationsadresse aus `--org`, ohne Schrägstrich am Ende. Nur der CLI-Pfad setzt
+  sie (`TestCenterOrchestrator.OrganizationUrl` -> `TestRunner.OrganizationUrl`).
+- **`{CURRENT_USER_ID}`**: `systemuserid` des angemeldeten Benutzers aus `WhoAmI`, einmal je Runner und
+  nur bei Gebrauch abgefragt, etwa für `value` eines Lookup-Felds oder einen Assert auf `_ownerid_value`.
+- **Übrig gebliebener Platzhalter = Step-Fehler** (`BrowserAction '<feld>': Platzhalter nicht
+  aufgelöst: {…}`), bevor der Browser etwas tut. Gezählt wird jede Platzhalterform (gleiches Muster wie
+  `PLACEHOLDER_UNKNOWN` im Validator), auch Tippfehler wie `{TIMESTMAP}`. In `expression` zählen nur
+  bekannte Formen (`PlaceholderEngine.IsKnownPlaceholder`) ohne vorangestelltes `$`, damit JavaScript wie
+  `({a}).a` oder `` `${el.id}` `` Code bleibt; heißt eine JS-Variable wie ein Alias, wird `{alias.id}` aber
+  ersetzt. In den übrigen Feldern ist auch Freitext wie `Preis {netto}` ein Step-Fehler.
+- **Nicht aufgelöst** werden `caption`, `highlightFields` und `hideSelectors`.
+- Tests: `backend/D365TestCenter.Tests/BrowserActionPlaceholderTests.cs`.
+
 ### Plugin-Pfad (Skip-Verhalten)
 
 Im Sync-Custom-API-Pfad (`jbe_RunIntegrationTests`) und im Async-CRUD-Trigger-Pfad
