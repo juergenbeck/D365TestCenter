@@ -150,6 +150,11 @@ import-pack --org <url> <auth> --pack <datei> [--config <profil>]
 |---|---|---|
 | `--pack` | (Pflicht) | Pfad zum Pack-JSON (von `build-pack` erzeugt) |
 
+Der Pack wird vor dem ersten Schreiben als Ganzes geprüft: Enthält er keine Testfälle oder einen
+Testfall ohne `testId`, bricht `import-pack` mit Exit-Code `1` ab, nennt die Positionen und schreibt
+nichts. Ein Pack im Webressourcen-Format (`jbe_testid`, etwa `webresource/packs/standard.json`) wird
+dabei erkannt und benannt; `import-pack` erwartet ein Suite-Pack aus `build-pack`.
+
 ### `sync-docs`: Doku durchreichen
 
 Schreibt die fachliche Doku aus den Markdown-Definitionen nach `jbe_testcase.jbe_documentation`

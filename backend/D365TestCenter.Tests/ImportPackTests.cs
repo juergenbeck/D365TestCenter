@@ -52,14 +52,41 @@ public class ImportPackTests
     }
 
     [Fact]
-    public void Import_NoTestId_Skipped()
+    public void Import_NoTestId_RefusesWholePack_BeforeAnyWrite()
     {
         var svc = new RecordingService();
-        var sum = ImportPack.Import(svc, new StandardCrmConfig(), One("{ \"title\": \"Ohne Id\", \"steps\": [] }"));
+        var cases = new List<JObject>
+        {
+            JObject.Parse("{ \"testId\": \"OK-1\", \"title\": \"Gut\", \"steps\": [] }"),
+            JObject.Parse("{ \"title\": \"Ohne Id\", \"steps\": [] }")
+        };
 
-        Assert.Equal(1, sum.Skipped);
-        Assert.Empty(svc.Created);
+        var ex = Assert.Throws<ImportPack.PackFormatException>(() => ImportPack.Import(svc, new StandardCrmConfig(), cases));
+
+        Assert.Contains("1 von 2", ex.Message);
+        Assert.Contains("Position 2", ex.Message);
+        Assert.DoesNotContain("Webressourcen", ex.Message);
+        Assert.Empty(svc.Created);   // OK-1 is not written either
         Assert.Empty(svc.Updated);
+    }
+
+    [Fact]
+    public void Import_WebResourcePack_IsRecognised()
+    {
+        var svc = new RecordingService();
+        var ex = Assert.Throws<ImportPack.PackFormatException>(() => ImportPack.Import(svc, new StandardCrmConfig(),
+            One("{ \"jbe_testcaseid\": \"d1d2d3d4-0001-4000-8000-100000000001\", \"jbe_testid\": \"STD-1\" }")));
+
+        Assert.Contains("Webressourcen-Format", ex.Message);
+        Assert.Empty(svc.Created);
+    }
+
+    [Fact]
+    public void Import_EmptyPack_IsRefused()
+    {
+        var ex = Assert.Throws<ImportPack.PackFormatException>(() =>
+            ImportPack.Import(new RecordingService(), new StandardCrmConfig(), new List<JObject>()));
+        Assert.Contains("keine Testfälle", ex.Message);
     }
 
     // ── MVP-3 Phase 6a: dedicated metadata mapping (A.1) ─────────────

@@ -917,7 +917,7 @@ public static class Program
             var sum = ImportPack.Import(client, cfg, pack, Console.WriteLine);
             Console.WriteLine();
             Console.WriteLine(
-                $"  Fertig: {sum.Created} erstellt, {sum.Updated} aktualisiert, {sum.Skipped} übersprungen.");
+                $"  Fertig: {sum.Created} erstellt, {sum.Updated} aktualisiert.");
             return Task.FromResult(0);
         }
         catch (Exception ex)

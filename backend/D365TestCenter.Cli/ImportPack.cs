@@ -29,8 +29,42 @@ public static class ImportPack
     {
         public int Created { get; set; }
         public int Updated { get; set; }
-        public int Skipped { get; set; }   // test cases without a testId
         public List<string> Ids { get; } = new();
+    }
+
+    /// <summary>
+    /// The pack cannot be imported as a whole: no test cases, or test cases without a
+    /// testId. Thrown before anything is written, so a wrong pack never ends as a silent
+    /// "0 created" with exit code 0 (e.g. a web resource pack with jbe_testid).
+    /// </summary>
+    public sealed class PackFormatException : Exception
+    {
+        public PackFormatException(string message) : base(message) { }
+    }
+
+    /// <summary>
+    /// Checks the whole pack before the first write: at least one test case, and every
+    /// test case with a testId (or id). Throws <see cref="PackFormatException"/> otherwise;
+    /// names the positions and recognises the web resource format (jbe_testid).
+    /// </summary>
+    public static void EnsureImportable(IReadOnlyList<JObject> testCases)
+    {
+        if (testCases.Count == 0)
+            throw new PackFormatException(
+                "Der Pack enthält keine Testfälle ('testCases' fehlt oder ist leer). Nichts importiert.");
+
+        var missing = testCases
+            .Select((tc, i) => (tc, pos: i + 1))
+            .Where(x => string.IsNullOrWhiteSpace(x.tc.Value<string>("testId") ?? x.tc.Value<string>("id")))
+            .ToList();
+        if (missing.Count == 0) return;
+
+        var message = $"{missing.Count} von {testCases.Count} Testfällen ohne 'testId' " +
+                      $"(Position {string.Join(", ", missing.Select(m => m.pos))}). Nichts importiert.";
+        if (missing.Any(m => m.tc.Property("jbe_testid") != null))
+            message += " Der Pack hat das Webressourcen-Format ('jbe_testid'); import-pack erwartet ein " +
+                       "Suite-Pack aus build-pack mit 'testId'.";
+        throw new PackFormatException(message);
     }
 
     /// <summary>Reads the pack file and returns its test-case objects. Pure (IO only).</summary>
@@ -60,7 +94,8 @@ public static class ImportPack
     /// <summary>
     /// Imports the pack into <c>jbe_testcase</c>, matched by <c>jbe_testid</c>:
     /// create when new, update otherwise. Writes title, definition JSON, tags, user
-    /// stories, documentation and enabled. Returns counts of created/updated/skipped.
+    /// stories, documentation and enabled. Returns counts of created/updated. A pack with no
+    /// test cases or a test case without testId is refused as a whole before any write.
     /// </summary>
     public static ImportSummary Import(
         IOrganizationService service, ITestCenterConfig cfg, string packFile, Action<string>? log = null)
@@ -74,17 +109,12 @@ public static class ImportPack
     public static ImportSummary Import(
         IOrganizationService service, ITestCenterConfig cfg, IReadOnlyList<JObject> testCases, Action<string>? log = null)
     {
+        EnsureImportable(testCases);
         var summary = new ImportSummary();
 
         foreach (var tc in testCases)
         {
             var testId = tc.Value<string>("testId") ?? tc.Value<string>("id");
-            if (string.IsNullOrWhiteSpace(testId))
-            {
-                summary.Skipped++;
-                log?.Invoke("  (testCase ohne testId übersprungen)");
-                continue;
-            }
 
             var fields = new Dictionary<string, object>
             {
